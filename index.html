@@ -1257,7 +1257,7 @@ return data;
 return [];
 }
 }
-const WELCOME_BANNER_IMAGE = './og-image.jpeg';
+const WELCOME_BANNER_IMAGE = './welcome-banner.webp';
 const TEACHER_WHATSAPP = '01090159473';
 async function sendWhatsAppNotificationViaN8n(payload, fallbackWaUrl = '') {
 const cleanRecipient = sanitizeText(payload?.recipientPhone || '', 20).replace(/[^0-9]/g, '').trim();
