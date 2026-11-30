@@ -1258,22 +1258,6 @@ return [];
 }
 }
 const WELCOME_BANNER_IMAGE = './og-image.jpeg';
-```[cite: 12]
-
-<Steps>
-  <Step subtitle="في محرر index.html على GitHub" title="استبدل كل سطر من الأسطر الخمسة بالسطر الجاهز أعلاه">
-    روح لرقم السطر (25، 34، 99، 101، 1260)، امسح السطر القديم وحط مكانه السطر اللي فوق بالظبط.
-    *Verification:* يختفي `og-image.webp` من الأسطر الخمسة ويحل محله `og-image.jpeg` بنفس التنسيق.
-  </Step>
-  <Step subtitle="أعلى يمين المحرر" title="احفظ التعديلات على GitHub">
-    اضغط **`Commit changes...`** الأخضر، ثم اضغط **`Commit changes`** في النافذة الصغيرة.
-    *Verification:* يغلق المحرر ويظهر التعديل محفوظاً على فرع `main`.
-  </Step>
-  <Step subtitle="بعد انتهاء تحديث Cloudflare" title="اختبر الرابط">
-    انتظر دقيقة أو اتنين حتى ينتهي Cloudflare من النشر، ثم جرّب إرسال رابط المنصة على الواتساب أو الفيسبوك (مع `/#v6` في آخره عند التجربة)[cite: 12].
-    *Verification:* تظهر صورة `og-image.jpeg` الجديدة بوضوح في معاينة الرابط[cite: 12].
-  </Step>
-</Steps>
 const TEACHER_WHATSAPP = '01090159473';
 async function sendWhatsAppNotificationViaN8n(payload, fallbackWaUrl = '') {
 const cleanRecipient = sanitizeText(payload?.recipientPhone || '', 20).replace(/[^0-9]/g, '').trim();
