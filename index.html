@@ -22,7 +22,7 @@
 <meta property="og:site_name" content="منصة مستر علي القويعي — Mr.A Elqweay" />
 <meta property="og:title" content="منصة مستر علي القويعي | الكيمياء والعلوم المتكاملة (Mr.A Elqweay)" />
 <meta property="og:description" content="المنصة الرسمية للأستاذ علي القويعي (منصة علي القويعي) لشرح الكيمياء والعلوم المتكاملة للمرحلة الثانوية والأزهرية بنظام تفاعلي حديث." />
-<meta property="og:image" content="./og-image.webp" />
+<meta property="og:image" content="./og-image.jpeg" />
 <meta property="og:image:type" content="image/webp" />
 <meta property="og:image:width" content="960" />
 <meta property="og:image:height" content="540" />
@@ -31,7 +31,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="منصة مستر علي القويعي | منصة علي القويعي (Mr.A Elqweay)" />
 <meta name="twitter:description" content="منصة مستر علي القويعي للكيمياء والعلوم المتكاملة للثانوية العامة والأزهرية." />
-<meta name="twitter:image" content="./og-image.webp" />
+<meta name="twitter:image" content="./og-image.jpeg" />
 <!-- Structured Data (Schema.org JSON-LD) لربط اسم مستر علي القويعي ومنصة علي القويعي في نتائج بحث جوجل --><script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -96,9 +96,9 @@
           }
           ogUrl.setAttribute('content', cleanUrl);
           var ogImg = document.querySelector('meta[property="og:image"]');
-          if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.webp');
+          if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.jpeg');
           var twImg = document.querySelector('meta[name="twitter:image"]');
-          if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.webp');
+          if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.jpeg');
         }
       } catch (_) {}
     })();
@@ -1257,7 +1257,23 @@ return data;
 return [];
 }
 }
-const WELCOME_BANNER_IMAGE = './og-image.webp';
+const WELCOME_BANNER_IMAGE = './og-image.jpeg';
+```[cite: 12]
+
+<Steps>
+  <Step subtitle="في محرر index.html على GitHub" title="استبدل كل سطر من الأسطر الخمسة بالسطر الجاهز أعلاه">
+    روح لرقم السطر (25، 34، 99، 101، 1260)، امسح السطر القديم وحط مكانه السطر اللي فوق بالظبط.
+    *Verification:* يختفي `og-image.webp` من الأسطر الخمسة ويحل محله `og-image.jpeg` بنفس التنسيق.
+  </Step>
+  <Step subtitle="أعلى يمين المحرر" title="احفظ التعديلات على GitHub">
+    اضغط **`Commit changes...`** الأخضر، ثم اضغط **`Commit changes`** في النافذة الصغيرة.
+    *Verification:* يغلق المحرر ويظهر التعديل محفوظاً على فرع `main`.
+  </Step>
+  <Step subtitle="بعد انتهاء تحديث Cloudflare" title="اختبر الرابط">
+    انتظر دقيقة أو اتنين حتى ينتهي Cloudflare من النشر، ثم جرّب إرسال رابط المنصة على الواتساب أو الفيسبوك (مع `/#v6` في آخره عند التجربة)[cite: 12].
+    *Verification:* تظهر صورة `og-image.jpeg` الجديدة بوضوح في معاينة الرابط[cite: 12].
+  </Step>
+</Steps>
 const TEACHER_WHATSAPP = '01090159473';
 async function sendWhatsAppNotificationViaN8n(payload, fallbackWaUrl = '') {
 const cleanRecipient = sanitizeText(payload?.recipientPhone || '', 20).replace(/[^0-9]/g, '').trim();
