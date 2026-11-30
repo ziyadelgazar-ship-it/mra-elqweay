@@ -22,7 +22,7 @@
 <meta property="og:site_name" content="منصة مستر علي القويعي — Mr.A Elqweay" />
 <meta property="og:title" content="منصة مستر علي القويعي | الكيمياء والعلوم المتكاملة (Mr.A Elqweay)" />
 <meta property="og:description" content="المنصة الرسمية للأستاذ علي القويعي (منصة علي القويعي) لشرح الكيمياء والعلوم المتكاملة للمرحلة الثانوية والأزهرية بنظام تفاعلي حديث." />
-<meta property="og:image" content="./og-image.jpeg" />
+<meta property="og:image" content="./og-image.webp" />
 <meta property="og:image:type" content="image/webp" />
 <meta property="og:image:width" content="960" />
 <meta property="og:image:height" content="540" />
@@ -31,7 +31,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="منصة مستر علي القويعي | منصة علي القويعي (Mr.A Elqweay)" />
 <meta name="twitter:description" content="منصة مستر علي القويعي للكيمياء والعلوم المتكاملة للثانوية العامة والأزهرية." />
-<meta name="twitter:image" content="./og-image.jpeg" />
+<meta name="twitter:image" content="./og-image.webp" />
 <!-- Structured Data (Schema.org JSON-LD) لربط اسم مستر علي القويعي ومنصة علي القويعي في نتائج بحث جوجل --><script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -96,9 +96,9 @@
           }
           ogUrl.setAttribute('content', cleanUrl);
           var ogImg = document.querySelector('meta[property="og:image"]');
-          if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.jpeg');
+          if (ogImg) ogImg.setAttribute('content', window.location.origin + '/og-image.webp');
           var twImg = document.querySelector('meta[name="twitter:image"]');
-          if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.jpeg');
+          if (twImg) twImg.setAttribute('content', window.location.origin + '/og-image.webp');
         }
       } catch (_) {}
     })();
@@ -1257,7 +1257,7 @@ return data;
 return [];
 }
 }
-const WELCOME_BANNER_IMAGE = './og-image.jpeg';
+const WELCOME_BANNER_IMAGE = './og-image.webp';
 const TEACHER_WHATSAPP = '01090159473';
 async function sendWhatsAppNotificationViaN8n(payload, fallbackWaUrl = '') {
 const cleanRecipient = sanitizeText(payload?.recipientPhone || '', 20).replace(/[^0-9]/g, '').trim();
