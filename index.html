@@ -7440,116 +7440,6 @@ teacherFallback
 setAiMessages((prev) => [...prev.slice(-20), { role: 'model', text: answer }]);
 setIsTeacherAiThinking(false);
 };
-if (!isTeacherLoggedIn && authStep === 'bind_email') {
-return (
-<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
-<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
-<div className="text-center space-y-2">
-<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
-<Mail className="w-8 h-8" />
-</div>
-<h2 className="text-xl font-black text-emerald-400">ربط إيميل المستر بالمنصة (مرة واحدة فقط)</h2>
-<p className="text-xs text-slate-300 leading-relaxed">
-أدخل بريدك الإلكتروني الشخصي لربط لوحة التحكم بحسابك. بعد الحفظ سيختفي زر «أنا المستر» من شاشة الزوار، وعند دخولك للمنصة مستقبلاً سيفتح لك قسمك بالباسورد مباشرة.
-</p>
-</div>
-<form onSubmit={handleBindEmailSubmit} className="space-y-4">
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">البريد الإلكتروني الشخصي للمستر *</label>
-<input
-type="email"
-dir="ltr"
-required
-maxLength={100}
-placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
-value={teacherEmailInput}
-onChange={(e) => setTeacherEmailInput(e.target.value)}
-className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-emerald-400"
-/>
-</div>
-{loginPassError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
-{loginPassError}
-</div>
-)}
-<button
-type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
->
-تأكيد ربط الإيميل والدخول للوحة التحكم
-</button>
-</form>
-</div>
-</div>
-);
-}
-if (!isTeacherLoggedIn) {
-return (
-<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
-<div className="p-7 rounded-3xl bg-slate-900/95 border border-emerald-500/40 text-white shadow-2xl space-y-5">
-{onBackToRoleSelect && (
-<div className="flex justify-end">
-<button
-type="button"
-onClick={onBackToRoleSelect}
-className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
->
-تغيير الدور / رجوع
-</button>
-</div>
-)}
-<div className="text-center space-y-2">
-<div className="w-20 h-16 rounded-2xl overflow-hidden border-2 border-cyan-400 mx-auto">
-<MrAElqweayLogo compact />
-</div>
-<h2 className="text-xl font-black">دخول لوحة تحكم المستر — Mr.A Elqweay</h2>
-<p className="text-xs text-slate-400">
-أدخل البريد الإلكتروني للمستر وكلمة المرور المسجلين في Supabase Auth
-</p>
-</div>
-<form onSubmit={handleTeacherLogin} className="space-y-4">
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">إيميل المستر في Supabase *</label>
-<input
-type="email"
-dir="ltr"
-required
-maxLength={100}
-placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
-value={teacherEmailInput}
-onChange={(e) => setTeacherEmailInput(e.target.value)}
-className="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-cyan-400"
-/>
-</div>
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">كلمة مرور المستر في Supabase *</label>
-<input
-type="password"
-dir="ltr"
-required
-maxLength={64}
-placeholder="••••••••••••"
-value={loginPassInput}
-onChange={(e) => setLoginPassInput(e.target.value)}
-className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-base text-white outline-none focus:border-emerald-400"
-/>
-</div>
-{loginPassError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
-{loginPassError}
-</div>
-)}
-<button
-type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
->
-دخول لوحة المستر
-</button>
-</form>
-</div>
-</div>
-);
-}
 const safeStudents = Array.isArray(students) ? students.filter((s) => s && typeof s === 'object') : [];
 const safeLectures = Array.isArray(lectures) ? lectures.filter((l) => l && typeof l === 'object') : [];
 const safeQuizzes = Array.isArray(quizzes) ? quizzes.filter((q) => q && typeof q === 'object') : [];
@@ -8392,6 +8282,116 @@ const navItems = [
 { id: 'ai-assistant', label: 'مساعد المستر الذكي (AI)', icon: Bot },
 { id: 'settings', label: 'إعدادات الباسورد والواتساب', icon: Settings }
 ];
+if (!isTeacherLoggedIn && authStep === 'bind_email') {
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
+<div className="text-center space-y-2">
+<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
+<Mail className="w-8 h-8" />
+</div>
+<h2 className="text-xl font-black text-emerald-400">ربط إيميل المستر بالمنصة (مرة واحدة فقط)</h2>
+<p className="text-xs text-slate-300 leading-relaxed">
+أدخل بريدك الإلكتروني الشخصي لربط لوحة التحكم بحسابك. بعد الحفظ سيختفي زر «أنا المستر» من شاشة الزوار، وعند دخولك للمنصة مستقبلاً سيفتح لك قسمك بالباسورد مباشرة.
+</p>
+</div>
+<form onSubmit={handleBindEmailSubmit} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">البريد الإلكتروني الشخصي للمستر *</label>
+<input
+type="email"
+dir="ltr"
+required
+maxLength={100}
+placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
+value={teacherEmailInput}
+onChange={(e) => setTeacherEmailInput(e.target.value)}
+className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-emerald-400"
+/>
+</div>
+{loginPassError && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{loginPassError}
+</div>
+)}
+<button
+type="submit"
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
+>
+تأكيد ربط الإيميل والدخول للوحة التحكم
+</button>
+</form>
+</div>
+</div>
+);
+}
+if (!isTeacherLoggedIn) {
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-emerald-500/40 text-white shadow-2xl space-y-5">
+{onBackToRoleSelect && (
+<div className="flex justify-end">
+<button
+type="button"
+onClick={onBackToRoleSelect}
+className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+>
+تغيير الدور / رجوع
+</button>
+</div>
+)}
+<div className="text-center space-y-2">
+<div className="w-20 h-16 rounded-2xl overflow-hidden border-2 border-cyan-400 mx-auto">
+<MrAElqweayLogo compact />
+</div>
+<h2 className="text-xl font-black">دخول لوحة تحكم المستر — Mr.A Elqweay</h2>
+<p className="text-xs text-slate-400">
+أدخل البريد الإلكتروني للمستر وكلمة المرور المسجلين في Supabase Auth
+</p>
+</div>
+<form onSubmit={handleTeacherLogin} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">إيميل المستر في Supabase *</label>
+<input
+type="email"
+dir="ltr"
+required
+maxLength={100}
+placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
+value={teacherEmailInput}
+onChange={(e) => setTeacherEmailInput(e.target.value)}
+className="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-cyan-400"
+/>
+</div>
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">كلمة مرور المستر في Supabase *</label>
+<input
+type="password"
+dir="ltr"
+required
+maxLength={64}
+placeholder="••••••••••••"
+value={loginPassInput}
+onChange={(e) => setLoginPassInput(e.target.value)}
+className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-base text-white outline-none focus:border-emerald-400"
+/>
+</div>
+{loginPassError && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{loginPassError}
+</div>
+)}
+<button
+type="submit"
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
+>
+دخول لوحة المستر
+</button>
+</form>
+</div>
+</div>
+);
+}
 if (!currentDivision || !activeMonth) {
 return null;
 }
