@@ -18,12 +18,12 @@
 <meta name="theme-color" content="#020617" />
 <!-- Open Graph & Social Sharing (WhatsApp / Facebook / Telegram) -->
 <meta property="og:type" content="website" />
-<meta property="og:url" content="https://mra-elqweay.ziyadelgazar.workers.dev/" />
+<meta property="og:url" content="https://mralielqweay.com/" />
 <meta property="og:locale" content="ar_EG" />
 <meta property="og:site_name" content="منصة مستر علي القويعي — Mr.A Elqweay" />
 <meta property="og:title" content="منصة مستر علي القويعي | الكيمياء والعلوم المتكاملة (Mr.A Elqweay)" />
 <meta property="og:description" content="المنصة الرسمية للأستاذ علي القويعي (منصة علي القويعي) لشرح الكيمياء والعلوم المتكاملة للمرحلة الثانوية والأزهرية بنظام تفاعلي حديث." />
-<meta property="og:image" content="https://mra-elqweay.ziyadelgazar.workers.dev/og-image.jpeg" />
+<meta property="og:image" content="https://mralielqweay.com/og-image.jpeg" />
 <meta property="og:image:type" content="image/jpeg" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="675" />
@@ -32,7 +32,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="منصة مستر علي القويعي | منصة علي القويعي (Mr.A Elqweay)" />
 <meta name="twitter:description" content="منصة مستر علي القويعي للكيمياء والعلوم المتكاملة للثانوية العامة والأزهرية." />
-<meta name="twitter:image" content="https://mra-elqweay.ziyadelgazar.workers.dev/og-image.jpeg" />
+<meta name="twitter:image" content="https://mralielqweay.com/og-image.jpeg" />
 <!-- Structured Data (Schema.org JSON-LD) لربط اسم مستر علي القويعي ومنصة علي القويعي في نتائج بحث جوجل --><script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -511,9 +511,6 @@ return resolveDefault();
 }
 const serialized = JSON.stringify(parsed.__payload);
 if (computeIntegritySig(serialized) === parsed.__sig) {
-const defaultValue = resolveDefault();
-if (Array.isArray(defaultValue) && !Array.isArray(parsed.__payload)) return defaultValue;
-if (defaultValue && typeof defaultValue === 'object' && !Array.isArray(defaultValue) && (!parsed.__payload || typeof parsed.__payload !== 'object' || Array.isArray(parsed.__payload))) return defaultValue;
 return parsed.__payload;
 }
 window.localStorage.removeItem(key);
@@ -541,9 +538,6 @@ const { data, error } = await supabaseClient
 .maybeSingle();
 if (!error && data && data.payload !== undefined && data.payload !== null && isMounted) {
 let cleanIncoming = data.payload;
-const expectedDefault = resolveDefault();
-if (Array.isArray(expectedDefault) && !Array.isArray(cleanIncoming)) cleanIncoming = expectedDefault;
-if (expectedDefault && typeof expectedDefault === 'object' && !Array.isArray(expectedDefault) && (!cleanIncoming || typeof cleanIncoming !== 'object' || Array.isArray(cleanIncoming))) cleanIncoming = expectedDefault;
 try {
 if (!window.localStorage.getItem('mra_purged_v49') && ['mra_months_data', 'mra_admin_quizzes', 'mra_admin_lectures', 'mra_comments', 'mra_quiz_results'].includes(key)) {
 cleanIncoming = key === 'mra_months_data' && Array.isArray(cleanIncoming)
@@ -602,50 +596,6 @@ try {
 supabaseClient.removeChannel(channel);
 } catch (_) {}
 }
-};
-}, [key]);
-useEffect(() => {
-if (!supabaseClient || DEVICE_LOCAL_ONLY_KEYS.includes(key)) return;
-let active = true;
-let subscription = null;
-try {
-const authListener = supabaseClient.auth.onAuthStateChange((event, session) => {
-if (event !== 'SIGNED_IN' || getVerifiedRole(session?.user) !== 'teacher') return;
-Promise.resolve().then(async () => {
-try {
-const { data, error } = await supabaseClient
-.from('platform_store')
-.select('payload')
-.eq('store_key', key)
-.maybeSingle();
-if (error || !active || !data || data.payload === undefined || data.payload === null) return;
-let incoming = data.payload;
-const expectedDefault = resolveDefault();
-if (Array.isArray(expectedDefault) && !Array.isArray(incoming)) incoming = expectedDefault;
-if (key === 'mra_months_data' && Array.isArray(incoming)) {
-incoming = incoming.map((m) => ({
-...(m && typeof m === 'object' ? m : {}),
-quizzes: Array.isArray(m?.quizzes) ? m.quizzes.map((qz) => ({
-...qz,
-questions: Array.isArray(qz?.questions) ? qz.questions.map(({ correctIndex, answerHash, ...cleanQ }) => cleanQ) : []
-})) : []
-}));
-}
-isRemoteApplyingRef.current = true;
-setState(incoming);
-hasHydratedCloudRef.current = true;
-} catch (err) {
-console.error('[MRA] teacher store hydration failed:', key, err);
-}
-});
-});
-subscription = authListener?.data?.subscription || null;
-} catch (err) {
-console.error('[MRA] auth state listener failed:', err);
-}
-return () => {
-active = false;
-try { subscription?.unsubscribe?.(); } catch (_) {}
 };
 }, [key]);
 useEffect(() => {
@@ -727,13 +677,10 @@ return [state, setState];
 class PlatformErrorBoundary extends React.Component {
 constructor(props) {
 super(props);
-this.state = { hasError: false, errorMessage: '' };
+this.state = { hasError: false };
 }
-static getDerivedStateFromError(error) {
-return { hasError: true, errorMessage: String(error?.message || error || 'Unknown render error').slice(0, 500) };
-}
-componentDidCatch(error, info) {
-console.error('[MRA] Platform UI render error:', error, info?.componentStack || '');
+static getDerivedStateFromError() {
+return { hasError: true };
 }
 render() {
 if (this.state.hasError) {
@@ -745,12 +692,11 @@ return (
 </div>
 <h2 className="text-lg font-black text-emerald-400">درع استقرار المنصة نشط</h2>
 <p className="text-xs text-slate-300 leading-relaxed">
-تم إيقاف الجزء الذي حدث فيه الخطأ لحماية بقية المنصة. تفاصيل الخطأ الفنية:
+تم احتواء خطأ واجهة ومنع تعطل المنصة بنجاح. اضغط بالأسفل لمتابعة الجلسة بأمان.
 </p>
-<pre dir="ltr" className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/40 p-3 text-left text-[10px] text-rose-200">{this.state.errorMessage || 'Unknown error'}</pre>
 <button
 type="button"
-onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+onClick={() => this.setState({ hasError: false })}
 className="w-full py-3 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-xs cursor-pointer"
 >
 استعادة الواجهة بأمان
@@ -7094,8 +7040,7 @@ const [selectedDivisionId, setSelectedDivisionId] = useState('div-1');
 const currentDivision =
 CURRICULUM_DIVISIONS.find((d) => d.id === selectedDivisionId) || CURRICULUM_DIVISIONS[0];
 const [months, setMonths] = useSecurePersistentState('mra_admin_months', INITIAL_ADMIN_MONTHS);
-const safeMonths = Array.isArray(months) ? months.filter((m) => m && typeof m === 'object') : [];
-const divisionMonths = safeMonths.filter((m) => m.divisionId === selectedDivisionId);
+const divisionMonths = months.filter((m) => m.divisionId === selectedDivisionId);
 const [selectedMonthId, setSelectedMonthId] = useState('m-div1-1');
 const activeMonth =
 divisionMonths.find((m) => m.id === selectedMonthId) || divisionMonths[0] || { id: '', name: 'الشهر الأول' };
@@ -7173,25 +7118,16 @@ setLoginPassError(CLOUD_UNAVAILABLE_MSG);
 return;
 }
 if (supabaseClient) {
-try {
 const { data, error } = await supabaseClient.auth.signInWithPassword({
 email: cleanMail,
 password: loginPassInput
 });
-if (error) {
-setLoginPassError(`تعذر تسجيل الدخول: ${sanitizeText(error.message || 'خطأ من Supabase Auth', 180)}`);
-return;
-}
-if (data?.user && getVerifiedRole(data.user) === 'teacher') {
+if (!error && data?.user) {
+if (getVerifiedRole(data.user) === 'teacher') {
 supabaseTeacherOk = true;
-} else if (data?.user) {
+} else {
 await supabaseClient.auth.signOut();
-setLoginPassError('تم التحقق من الحساب، لكن صلاحية teacher غير مضافة في app_metadata داخل Supabase.');
-return;
 }
-} catch (authErr) {
-setLoginPassError(`حدث خطأ أثناء الاتصال بخدمة الدخول: ${sanitizeText(authErr?.message || authErr || 'خطأ غير معروف', 180)}`);
-return;
 }
 }
 const enteredPassHash = await sha256Hex(loginPassInput);
@@ -7440,11 +7376,117 @@ teacherFallback
 setAiMessages((prev) => [...prev.slice(-20), { role: 'model', text: answer }]);
 setIsTeacherAiThinking(false);
 };
-const safeStudents = Array.isArray(students) ? students.filter((s) => s && typeof s === 'object') : [];
-const safeLectures = Array.isArray(lectures) ? lectures.filter((l) => l && typeof l === 'object') : [];
-const safeQuizzes = Array.isArray(quizzes) ? quizzes.filter((q) => q && typeof q === 'object') : [];
-const safeVoucherCodes = Array.isArray(voucherCodes) ? voucherCodes.filter((c) => c && typeof c === 'object') : [];
-const divisionStudents = safeStudents.filter((s) => s.divisionId === selectedDivisionId);
+if (!isTeacherLoggedIn && authStep === 'bind_email') {
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
+<div className="text-center space-y-2">
+<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
+<Mail className="w-8 h-8" />
+</div>
+<h2 className="text-xl font-black text-emerald-400">ربط إيميل المستر بالمنصة (مرة واحدة فقط)</h2>
+<p className="text-xs text-slate-300 leading-relaxed">
+أدخل بريدك الإلكتروني الشخصي لربط لوحة التحكم بحسابك. بعد الحفظ سيختفي زر «أنا المستر» من شاشة الزوار، وعند دخولك للمنصة مستقبلاً سيفتح لك قسمك بالباسورد مباشرة.
+</p>
+</div>
+<form onSubmit={handleBindEmailSubmit} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">البريد الإلكتروني الشخصي للمستر *</label>
+<input
+type="email"
+dir="ltr"
+required
+maxLength={100}
+placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
+value={teacherEmailInput}
+onChange={(e) => setTeacherEmailInput(e.target.value)}
+className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-emerald-400"
+/>
+</div>
+{loginPassError && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{loginPassError}
+</div>
+)}
+<button
+type="submit"
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
+>
+تأكيد ربط الإيميل والدخول للوحة التحكم
+</button>
+</form>
+</div>
+</div>
+);
+}
+if (!isTeacherLoggedIn) {
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-emerald-500/40 text-white shadow-2xl space-y-5">
+{onBackToRoleSelect && (
+<div className="flex justify-end">
+<button
+type="button"
+onClick={onBackToRoleSelect}
+className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+>
+تغيير الدور / رجوع
+</button>
+</div>
+)}
+<div className="text-center space-y-2">
+<div className="w-20 h-16 rounded-2xl overflow-hidden border-2 border-cyan-400 mx-auto">
+<MrAElqweayLogo compact />
+</div>
+<h2 className="text-xl font-black">دخول لوحة تحكم المستر — Mr.A Elqweay</h2>
+<p className="text-xs text-slate-400">
+أدخل البريد الإلكتروني للمستر وكلمة المرور المسجلين في Supabase Auth
+</p>
+</div>
+<form onSubmit={handleTeacherLogin} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">إيميل المستر في Supabase *</label>
+<input
+type="email"
+dir="ltr"
+required
+maxLength={100}
+placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
+value={teacherEmailInput}
+onChange={(e) => setTeacherEmailInput(e.target.value)}
+className="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-cyan-400"
+/>
+</div>
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">كلمة مرور المستر في Supabase *</label>
+<input
+type="password"
+dir="ltr"
+required
+maxLength={64}
+placeholder="••••••••••••"
+value={loginPassInput}
+onChange={(e) => setLoginPassInput(e.target.value)}
+className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-base text-white outline-none focus:border-emerald-400"
+/>
+</div>
+{loginPassError && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{loginPassError}
+</div>
+)}
+<button
+type="submit"
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
+>
+دخول لوحة المستر
+</button>
+</form>
+</div>
+</div>
+);
+}
+const divisionStudents = students.filter((s) => s.divisionId === selectedDivisionId);
 const filteredDivisionStudents = divisionStudents.filter((st) => {
 const q = sanitizeText(studentSearchQuery, 60).trim().toLowerCase();
 if (!q) return true;
@@ -7455,9 +7497,9 @@ return (
 (st.studentCode || '').toLowerCase().includes(q)
 );
 });
-const monthLectures = safeLectures.filter((l) => l.divisionId === selectedDivisionId && l.monthId === activeMonth.id);
-const monthQuizzes = safeQuizzes.filter((q) => q.divisionId === selectedDivisionId && q.monthId === activeMonth.id);
-const monthCodes = safeVoucherCodes.filter((c) => c.divisionId === selectedDivisionId && c.monthId === activeMonth.id);
+const monthLectures = lectures.filter((l) => l.divisionId === selectedDivisionId && l.monthId === activeMonth.id);
+const monthQuizzes = quizzes.filter((q) => q.divisionId === selectedDivisionId && q.monthId === activeMonth.id);
+const monthCodes = voucherCodes.filter((c) => c.divisionId === selectedDivisionId && c.monthId === activeMonth.id);
 const divisionHomeworkRooms = (homeworkRooms || []).filter((r) => r.divisionId === selectedDivisionId);
 const activeAdminHwRoom =
 divisionHomeworkRooms.find((r) => r.id === selectedAdminHwRoomId) || divisionHomeworkRooms[0] || null;
@@ -8282,116 +8324,6 @@ const navItems = [
 { id: 'ai-assistant', label: 'مساعد المستر الذكي (AI)', icon: Bot },
 { id: 'settings', label: 'إعدادات الباسورد والواتساب', icon: Settings }
 ];
-if (!isTeacherLoggedIn && authStep === 'bind_email') {
-return (
-<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
-<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
-<div className="text-center space-y-2">
-<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
-<Mail className="w-8 h-8" />
-</div>
-<h2 className="text-xl font-black text-emerald-400">ربط إيميل المستر بالمنصة (مرة واحدة فقط)</h2>
-<p className="text-xs text-slate-300 leading-relaxed">
-أدخل بريدك الإلكتروني الشخصي لربط لوحة التحكم بحسابك. بعد الحفظ سيختفي زر «أنا المستر» من شاشة الزوار، وعند دخولك للمنصة مستقبلاً سيفتح لك قسمك بالباسورد مباشرة.
-</p>
-</div>
-<form onSubmit={handleBindEmailSubmit} className="space-y-4">
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">البريد الإلكتروني الشخصي للمستر *</label>
-<input
-type="email"
-dir="ltr"
-required
-maxLength={100}
-placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
-value={teacherEmailInput}
-onChange={(e) => setTeacherEmailInput(e.target.value)}
-className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-emerald-400"
-/>
-</div>
-{loginPassError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
-{loginPassError}
-</div>
-)}
-<button
-type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
->
-تأكيد ربط الإيميل والدخول للوحة التحكم
-</button>
-</form>
-</div>
-</div>
-);
-}
-if (!isTeacherLoggedIn) {
-return (
-<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
-<div className="p-7 rounded-3xl bg-slate-900/95 border border-emerald-500/40 text-white shadow-2xl space-y-5">
-{onBackToRoleSelect && (
-<div className="flex justify-end">
-<button
-type="button"
-onClick={onBackToRoleSelect}
-className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
->
-تغيير الدور / رجوع
-</button>
-</div>
-)}
-<div className="text-center space-y-2">
-<div className="w-20 h-16 rounded-2xl overflow-hidden border-2 border-cyan-400 mx-auto">
-<MrAElqweayLogo compact />
-</div>
-<h2 className="text-xl font-black">دخول لوحة تحكم المستر — Mr.A Elqweay</h2>
-<p className="text-xs text-slate-400">
-أدخل البريد الإلكتروني للمستر وكلمة المرور المسجلين في Supabase Auth
-</p>
-</div>
-<form onSubmit={handleTeacherLogin} className="space-y-4">
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">إيميل المستر في Supabase *</label>
-<input
-type="email"
-dir="ltr"
-required
-maxLength={100}
-placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
-value={teacherEmailInput}
-onChange={(e) => setTeacherEmailInput(e.target.value)}
-className="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-cyan-400"
-/>
-</div>
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">كلمة مرور المستر في Supabase *</label>
-<input
-type="password"
-dir="ltr"
-required
-maxLength={64}
-placeholder="••••••••••••"
-value={loginPassInput}
-onChange={(e) => setLoginPassInput(e.target.value)}
-className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-base text-white outline-none focus:border-emerald-400"
-/>
-</div>
-{loginPassError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
-{loginPassError}
-</div>
-)}
-<button
-type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
->
-دخول لوحة المستر
-</button>
-</form>
-</div>
-</div>
-);
-}
 if (!currentDivision || !activeMonth) {
 return null;
 }
@@ -8467,7 +8399,7 @@ return (
 key={div.id}
 onClick={() => {
 setSelectedDivisionId(div.id);
-const firstM = safeMonths.find((m) => m.divisionId === div.id);
+const firstM = months.find((m) => m.divisionId === div.id);
 if (firstM) setSelectedMonthId(firstM.id);
 }}
 className={`px-3 py-2 rounded-xl border text-right flex items-center justify-between cursor-pointer ${
