@@ -6356,7 +6356,7 @@ className="px-5 py-3 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 t
 </form>
 </div>
 <div className="space-y-3.5">
-{comments.filter((c) => c.divisionId === student.divisionId && isCommentStillValid(c)).length === 0 ? (
+{(Array.isArray(comments) ? comments : []).filter((c) => c && c.divisionId === student.divisionId && isCommentStillValid(c)).length === 0 ? (
 <div className="p-8 rounded-3xl bg-slate-900/95 border border-dashed border-slate-800 text-center text-xs text-slate-400">
 لا توجد تعليقات منشورة في صفك الدراسي بعد. كن أول من يطرح سؤالاً!
 </div>
@@ -6376,7 +6376,7 @@ comments
 </div>
 <span className="text-[11px] text-cyan-400 font-bold block">{cmt.lectureTitle}</span>
 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">{cmt.text}</p>
-{cmt.replies.length > 0 && (
+{Array.isArray(cmt.replies) && cmt.replies.length > 0 && (
 <div className="mr-6 pr-4 border-r-2 border-emerald-500/50 space-y-2.5 pt-2">
 {cmt.replies.map((rep) => (
 <div key={rep.id} className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
@@ -7440,120 +7440,14 @@ teacherFallback
 setAiMessages((prev) => [...prev.slice(-20), { role: 'model', text: answer }]);
 setIsTeacherAiThinking(false);
 };
-if (!isTeacherLoggedIn && authStep === 'bind_email') {
-return (
-<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
-<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
-<div className="text-center space-y-2">
-<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
-<Mail className="w-8 h-8" />
-</div>
-<h2 className="text-xl font-black text-emerald-400">ربط إيميل المستر بالمنصة (مرة واحدة فقط)</h2>
-<p className="text-xs text-slate-300 leading-relaxed">
-أدخل بريدك الإلكتروني الشخصي لربط لوحة التحكم بحسابك. بعد الحفظ سيختفي زر «أنا المستر» من شاشة الزوار، وعند دخولك للمنصة مستقبلاً سيفتح لك قسمك بالباسورد مباشرة.
-</p>
-</div>
-<form onSubmit={handleBindEmailSubmit} className="space-y-4">
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">البريد الإلكتروني الشخصي للمستر *</label>
-<input
-type="email"
-dir="ltr"
-required
-maxLength={100}
-placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
-value={teacherEmailInput}
-onChange={(e) => setTeacherEmailInput(e.target.value)}
-className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-emerald-400"
-/>
-</div>
-{loginPassError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
-{loginPassError}
-</div>
-)}
-<button
-type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
->
-تأكيد ربط الإيميل والدخول للوحة التحكم
-</button>
-</form>
-</div>
-</div>
-);
-}
-if (!isTeacherLoggedIn) {
-return (
-<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
-<div className="p-7 rounded-3xl bg-slate-900/95 border border-emerald-500/40 text-white shadow-2xl space-y-5">
-{onBackToRoleSelect && (
-<div className="flex justify-end">
-<button
-type="button"
-onClick={onBackToRoleSelect}
-className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
->
-تغيير الدور / رجوع
-</button>
-</div>
-)}
-<div className="text-center space-y-2">
-<div className="w-20 h-16 rounded-2xl overflow-hidden border-2 border-cyan-400 mx-auto">
-<MrAElqweayLogo compact />
-</div>
-<h2 className="text-xl font-black">دخول لوحة تحكم المستر — Mr.A Elqweay</h2>
-<p className="text-xs text-slate-400">
-أدخل البريد الإلكتروني للمستر وكلمة المرور المسجلين في Supabase Auth
-</p>
-</div>
-<form onSubmit={handleTeacherLogin} className="space-y-4">
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">إيميل المستر في Supabase *</label>
-<input
-type="email"
-dir="ltr"
-required
-maxLength={100}
-placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
-value={teacherEmailInput}
-onChange={(e) => setTeacherEmailInput(e.target.value)}
-className="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-cyan-400"
-/>
-</div>
-<div>
-<label className="block text-xs font-bold mb-1.5 text-slate-300">كلمة مرور المستر في Supabase *</label>
-<input
-type="password"
-dir="ltr"
-required
-maxLength={64}
-placeholder="••••••••••••"
-value={loginPassInput}
-onChange={(e) => setLoginPassInput(e.target.value)}
-className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-base text-white outline-none focus:border-emerald-400"
-/>
-</div>
-{loginPassError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
-{loginPassError}
-</div>
-)}
-<button
-type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
->
-دخول لوحة المستر
-</button>
-</form>
-</div>
-</div>
-);
-}
 const safeStudents = Array.isArray(students) ? students.filter((s) => s && typeof s === 'object') : [];
 const safeLectures = Array.isArray(lectures) ? lectures.filter((l) => l && typeof l === 'object') : [];
 const safeQuizzes = Array.isArray(quizzes) ? quizzes.filter((q) => q && typeof q === 'object') : [];
 const safeVoucherCodes = Array.isArray(voucherCodes) ? voucherCodes.filter((c) => c && typeof c === 'object') : [];
+const safeComments = Array.isArray(comments) ? comments.filter((c) => c && typeof c === 'object') : [];
+const safeAdminResults = Array.isArray(adminResults) ? adminResults.filter((r) => r && typeof r === 'object') : [];
+const safeIssuedCertificates = Array.isArray(issuedCertificates) ? issuedCertificates.filter((c) => c && typeof c === 'object') : [];
+const safeMonthsData = Array.isArray(monthsData) ? monthsData.filter((m) => m && typeof m === 'object') : [];
 const divisionStudents = safeStudents.filter((s) => s.divisionId === selectedDivisionId);
 const filteredDivisionStudents = divisionStudents.filter((st) => {
 const q = sanitizeText(studentSearchQuery, 60).trim().toLowerCase();
@@ -7587,7 +7481,7 @@ const handleIssueMonthlyCertificates = () => {
 const ranksLabels = ['الأول (1)', 'الثاني (2)', 'الثالث (3)'];
 const generatedBatch = [];
 CURRICULUM_DIVISIONS.forEach((div) => {
-const top3 = [...students]
+const top3 = [...safeStudents]
 .filter((s) => s.divisionId === div.id)
 .sort((a, b) => b.lecturesWatched * 5 + b.totalQuizPoints - (a.lecturesWatched * 5 + a.totalQuizPoints))
 .slice(0, 3);
@@ -7771,7 +7665,7 @@ if (m.id !== activeMonth.id) return m;
 return {
 ...m,
 lectures: [
-...m.lectures,
+...(Array.isArray(m.lectures) ? m.lectures : []),
 {
 id: newLec.id,
 title: newLec.title,
@@ -7972,7 +7866,7 @@ return {
 id: vq.id,
 questionText: sanitizeText(vq.questionText, 500),
 questionImage: uploadedQImg,
-options: vq.options.map((o) => sanitizeText(o, 250)),
+options: (Array.isArray(vq.options) ? vq.options : ['', '', '', '']).map((o) => sanitizeText(o, 250)),
 optionImages: uploadedOptImgs,
 correctIndex: vq.correctIndex
 };
@@ -8084,7 +7978,7 @@ if (m.id !== activeMonth.id) return m;
 return {
 ...m,
 quizzes: [
-...m.quizzes,
+...(Array.isArray(m.quizzes) ? m.quizzes : []),
 {
 id: quizId,
 title: `${newQuiz.quizNumber}: ${newQuiz.title}`,
@@ -8379,7 +8273,7 @@ const navItems = [
 { id: 'overview', label: 'نظرة عامة والشهادات', icon: LayoutDashboard },
 { id: 'notifications-center', label: 'إرسال إشعارات (الطلاب / أولياء الأمور)', icon: Bell, badge: activePlatformNotifs.length },
 { id: 'homework-rooms', label: 'واجبات الطلاب المستلمة', icon: FolderPlus, badge: totalDivisionSubmissionsCount },
-{ id: 'comments', label: 'تعليقات الطلاب والرد عليها', icon: MessageSquare, badge: comments.filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c)).length },
+{ id: 'comments', label: 'تعليقات الطلاب والرد عليها', icon: MessageSquare, badge: safeComments.filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c)).length },
 { id: 'grades', label: 'درجات الكويزات وكاميرا الغش', icon: Award },
 { id: 'lectures', label: 'رفع المحاضرات والواجبات', icon: Video, badge: monthLectures.length },
 { id: 'quizzes', label: 'إنشاء الكويزات', icon: FileQuestion, badge: monthQuizzes.length },
@@ -8392,6 +8286,116 @@ const navItems = [
 { id: 'ai-assistant', label: 'مساعد المستر الذكي (AI)', icon: Bot },
 { id: 'settings', label: 'إعدادات الباسورد والواتساب', icon: Settings }
 ];
+if (!isTeacherLoggedIn && authStep === 'bind_email') {
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
+<div className="text-center space-y-2">
+<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
+<Mail className="w-8 h-8" />
+</div>
+<h2 className="text-xl font-black text-emerald-400">ربط إيميل المستر بالمنصة (مرة واحدة فقط)</h2>
+<p className="text-xs text-slate-300 leading-relaxed">
+أدخل بريدك الإلكتروني الشخصي لربط لوحة التحكم بحسابك. بعد الحفظ سيختفي زر «أنا المستر» من شاشة الزوار، وعند دخولك للمنصة مستقبلاً سيفتح لك قسمك بالباسورد مباشرة.
+</p>
+</div>
+<form onSubmit={handleBindEmailSubmit} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">البريد الإلكتروني الشخصي للمستر *</label>
+<input
+type="email"
+dir="ltr"
+required
+maxLength={100}
+placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
+value={teacherEmailInput}
+onChange={(e) => setTeacherEmailInput(e.target.value)}
+className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-emerald-400"
+/>
+</div>
+{loginPassError && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{loginPassError}
+</div>
+)}
+<button
+type="submit"
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
+>
+تأكيد ربط الإيميل والدخول للوحة التحكم
+</button>
+</form>
+</div>
+</div>
+);
+}
+if (!isTeacherLoggedIn) {
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-emerald-500/40 text-white shadow-2xl space-y-5">
+{onBackToRoleSelect && (
+<div className="flex justify-end">
+<button
+type="button"
+onClick={onBackToRoleSelect}
+className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+>
+تغيير الدور / رجوع
+</button>
+</div>
+)}
+<div className="text-center space-y-2">
+<div className="w-20 h-16 rounded-2xl overflow-hidden border-2 border-cyan-400 mx-auto">
+<MrAElqweayLogo compact />
+</div>
+<h2 className="text-xl font-black">دخول لوحة تحكم المستر — Mr.A Elqweay</h2>
+<p className="text-xs text-slate-400">
+أدخل البريد الإلكتروني للمستر وكلمة المرور المسجلين في Supabase Auth
+</p>
+</div>
+<form onSubmit={handleTeacherLogin} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">إيميل المستر في Supabase *</label>
+<input
+type="email"
+dir="ltr"
+required
+maxLength={100}
+placeholder="أدخل البريد الإلكتروني للمستر" autoComplete="off"
+value={teacherEmailInput}
+onChange={(e) => setTeacherEmailInput(e.target.value)}
+className="w-full px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-sm text-white outline-none focus:border-cyan-400"
+/>
+</div>
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">كلمة مرور المستر في Supabase *</label>
+<input
+type="password"
+dir="ltr"
+required
+maxLength={64}
+placeholder="••••••••••••"
+value={loginPassInput}
+onChange={(e) => setLoginPassInput(e.target.value)}
+className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-center font-mono text-base text-white outline-none focus:border-emerald-400"
+/>
+</div>
+{loginPassError && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{loginPassError}
+</div>
+)}
+<button
+type="submit"
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer"
+>
+دخول لوحة المستر
+</button>
+</form>
+</div>
+</div>
+);
+}
 if (!currentDivision || !activeMonth) {
 return null;
 }
@@ -8593,13 +8597,13 @@ className={`w-full flex items-center justify-between gap-2 px-3.5 py-3 rounded-2
 <span className="text-2xl font-black text-purple-400 font-mono">{totalDivisionSubmissionsCount}</span>
 </div>
 </div>
-{issuedCertificates.length > 0 && (
+{safeIssuedCertificates.length > 0 && (
 <div className="space-y-4">
 <h3 className="text-base font-black text-amber-400">
-📜 الشهادات المُصدرة ({issuedCertificates.length} شهادة):
+📜 الشهادات المُصدرة ({safeIssuedCertificates.length} شهادة):
 </h3>
 <div className="grid grid-cols-1 gap-5">
-{issuedCertificates.map((cert) => (
+{safeIssuedCertificates.map((cert) => (
 <div key={cert.id} className="space-y-2">
 <div className="flex items-center justify-between px-2 text-xs text-emerald-400 font-bold">
 <span>✓ شهادة صادرة للطالب: {cert.studentPhone}</span>
@@ -8998,12 +9002,12 @@ className="w-full py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border b
 </div>
 <HairlineFigure variant="riffle" className="w-20 h-14 shrink-0" />
 </div>
-{comments.filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c)).length === 0 ? (
+{safeComments.filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c)).length === 0 ? (
 <div className="p-8 rounded-3xl border border-dashed border-slate-800 text-center text-xs text-slate-400">
 لا توجد تعليقات نشطة من طلاب ({currentDivision.title}) حالياً (كل تعليق يُحذف تلقائياً بعد 4 أيام).
 </div>
 ) : (
-comments
+safeComments
 .filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c))
 .map((cmt) => (
 <div key={cmt.id} className="p-5 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-3">
@@ -9034,7 +9038,7 @@ className="px-2 py-0.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border bor
 <span className="text-[11px] text-cyan-400 font-bold block">{cmt.lectureTitle}</span>
 <p className="text-sm text-slate-200">{cmt.text}</p>
 <div className="mr-6 pr-4 border-r-2 border-emerald-500/50 space-y-2.5">
-{cmt.replies.map((rep) => (
+{(Array.isArray(cmt.replies) ? cmt.replies : []).map((rep) => (
 <div key={rep.id} className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
 <div className="flex justify-between text-[11px]">
 <span className="font-black text-emerald-400">{rep.author}</span>
@@ -9054,7 +9058,7 @@ item.id === cmt.id
 ? {
 ...item,
 replies: [
-...item.replies,
+...(Array.isArray(item.replies) ? item.replies : []),
 { id: `rep-${Date.now()}`, author: 'مستر Mr.A Elqweay (إدارة المنصة)', text: txt, time: 'الآن' }
 ]
 }
@@ -9101,7 +9105,7 @@ className="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 te
 </div>
 ) : (
 monthQuizzes.map((qz, idx) => {
-const qResults = adminResults.filter((r) => r.quizId === qz.id && r.divisionId === selectedDivisionId);
+const qResults = safeAdminResults.filter((r) => r.quizId === qz.id && r.divisionId === selectedDivisionId);
 return (
 <div key={qz.id} className="space-y-4">
 {idx > 0 && <hr className="border-t-2 border-emerald-500/50 my-6" />}
@@ -10126,7 +10130,7 @@ className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white
 <span>متابعة حضور المحاضرات — {currentDivision.title}</span>
 </h2>
 <p className="text-xs text-slate-400">
-إجمالي المحاضرات المرفوعة في هذه السنة الدراسية: {lectures.filter((l) => l.divisionId === selectedDivisionId).length} محاضرة
+إجمالي المحاضرات المرفوعة في هذه السنة الدراسية: {safeLectures.filter((l) => l.divisionId === selectedDivisionId).length} محاضرة
 </p>
 </div>
 <div className="relative w-full sm:w-80">
@@ -10151,7 +10155,7 @@ className="absolute left-2.5 top-2.5 text-slate-400 hover:text-white cursor-poin
 </div>
 </div>
 {(() => {
-const divAllLectures = (lectures || []).filter((l) => l.divisionId === selectedDivisionId);
+const divAllLectures = safeLectures.filter((l) => l.divisionId === selectedDivisionId);
 const totalDivLectures = divAllLectures.length;
 const qAtt = sanitizeText(attendanceSearchQuery, 60).trim().toLowerCase();
 const searchedStudents = divisionStudents.filter((st) => {
@@ -10633,20 +10637,11 @@ const [isRemoteRecovery, setIsRemoteRecovery] = useState(false);
 const [secretLogoTaps, setSecretLogoTaps] = useState(0);
 const [isTeacherAuthenticated, setIsTeacherAuthenticated] = useState(false);
 useEffect(() => {
-applyGlobalDomTranslation(lang);
+document.documentElement.lang = lang;
+document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
 if (lang === 'ar') return;
-const rootEl = document.getElementById('root');
-if (!rootEl) return;
-let debounceTimer = null;
-const observer = new MutationObserver(() => {
-if (debounceTimer) clearTimeout(debounceTimer);
-debounceTimer = setTimeout(() => applyGlobalDomTranslation(lang), 180);
-});
-observer.observe(rootEl, { childList: true, subtree: true });
-return () => {
-if (debounceTimer) clearTimeout(debounceTimer);
-observer.disconnect();
-};
+const timer = setTimeout(() => applyGlobalDomTranslation(lang), 220);
+return () => clearTimeout(timer);
 }, [lang, selectedRole, isTeacherAuthenticated]);
 const [screenBlackout, setScreenBlackout] = useState(false);
 const blackoutTimeoutRef = useRef(null);
@@ -10880,6 +10875,7 @@ setSelectedRole('admin');
 };
 const SHOW_TEACHER_BUTTON_TO_VISITORS = false;
 const isMasterClaimed = Boolean(masterTeacherEmail) || !SHOW_TEACHER_BUTTON_TO_VISITORS;
+const isOnline = useNetworkOnlineStatus();
 return (
 <div
 onContextMenu={(e) => {
@@ -10892,7 +10888,7 @@ e.preventDefault();
 className="min-h-screen bg-slate-950 relative"
 >
 <ChemistryBackgroundPattern />
-{!useNetworkOnlineStatus() && (
+{!isOnline && (
 <div
 dir="rtl"
 className="fixed top-2 left-1/2 -translate-x-1/2 z-[10001] px-4 py-2 rounded-2xl bg-rose-600 text-white text-xs font-black shadow-2xl border border-rose-300/40"
@@ -11084,7 +11080,7 @@ setSelectedRole(null);
 <ParentView
 students={students}
 results={adminResults}
-quizzes={monthsData.flatMap((m) => m.quizzes || [])}
+quizzes={(Array.isArray(monthsData) ? monthsData : []).flatMap((m) => (Array.isArray(m?.quizzes) ? m.quizzes : []))}
 platformNotifications={platformNotifications}
 setPlatformNotifications={setPlatformNotifications}
 onTriggerFloodLock={triggerFloodLock}
