@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.tailwindcss.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; frame-src 'self' https://www.youtube-nocookie.com https://drive.google.com; connect-src 'self' data: blob: https://hcgnqhbfvubhwbmlkzod.supabase.co wss://hcgnqhbfvubhwbmlkzod.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.tailwindcss.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; frame-src 'self' https://www.youtube-nocookie.com https://drive.google.com https://*.googleusercontent.com; connect-src 'self' data: blob: https://hcgnqhbfvubhwbmlkzod.supabase.co wss://hcgnqhbfvubhwbmlkzod.supabase.co https://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self';" />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -1345,7 +1345,7 @@ return { deliveredViaN8n: true };
 }
 } catch (_) {}
 }
-if (fallbackWaUrl && typeof window !== 'undefined') {
+if (fallbackWaUrl && /^https:\/\/wa\.me\/201[0125][0-9]{8}(\?text=[A-Za-z0-9%._~-]+)?$/i.test(fallbackWaUrl) && typeof window !== 'undefined') {
 window.open(fallbackWaUrl, '_blank', 'noopener,noreferrer');
 }
 return { deliveredViaN8n: false };
@@ -4638,6 +4638,10 @@ finalStrikes = cheatingStrikesRef.current,
 finalSnaps = cheatingSnapshotsRef.current
 ) => {
 if (!activeQuiz || submittedQuizReceipt || isSubmittingQuizRef.current) return;
+if (lockedQuizIds.includes(activeQuiz.id)) {
+notify('⛔ تم تسليم هذا الكويز مسبقاً ولا يمكن إعادة إرساله.');
+return;
+}
 isSubmittingQuizRef.current = true;
 try {
 const elapsedSec = Math.max(1, Math.floor((Date.now() - (quizStartTime || Date.now())) / 1000));
@@ -6674,6 +6678,8 @@ className="watermark-float absolute z-30 pointer-events-none px-3.5 py-1.5 round
 <iframe
 src={convertExternalEmbedUrl(resolvedMediaUrl || activeMediaModal.lecture.docUrl, 'doc').embedUrl}
 title={activeMediaModal.lecture.docTitle}
+referrerPolicy="no-referrer"
+sandbox="allow-scripts allow-same-origin allow-forms"
 className="w-full h-[62vh] rounded-2xl border border-slate-800 bg-white"
 />
 ) : (
@@ -7077,7 +7083,21 @@ const [isTeacherLoggedIn, setIsTeacherLoggedIn] = useState(() => Boolean(preview
 useEffect(() => {
 if (previewAdmin) {
 setIsTeacherLoggedIn(true);
+return;
 }
+if (!supabaseClient) return;
+let active = true;
+getVerifiedSessionUser().then((u) => {
+if (!active) return;
+if (u && getVerifiedRole(u) === 'teacher') {
+setIsTeacherLoggedIn(true);
+if (onTeacherAuthenticatedChange) onTeacherAuthenticatedChange(true);
+} else {
+setIsTeacherLoggedIn(false);
+if (onTeacherAuthenticatedChange) onTeacherAuthenticatedChange(false);
+}
+});
+return () => { active = false; };
 }, [previewAdmin]);
 const [authStep, setAuthStep] = useState('password');
 const [loginPassInput, setLoginPassInput] = useState('');
@@ -7194,10 +7214,7 @@ setLoginPassError(`حدث خطأ أثناء الاتصال بخدمة الدخو
 return;
 }
 }
-const enteredPassHash = await sha256Hex(loginPassInput);
-const matchesLocalTeacherPass =
-!supabaseClient && !CLOUD_REQUIRED && Boolean(teacherPassHash) && enteredPassHash === teacherPassHash;
-if (!supabaseTeacherOk && !matchesLocalTeacherPass) {
+if (!supabaseTeacherOk) {
 const nextFails = failedLoginCount + 1;
 setFailedLoginCount(nextFails);
 if (nextFails >= 5) {
@@ -10615,6 +10632,7 @@ window.localStorage.setItem(CLEANUP_FLAG, '1');
 const [masterTeacherEmail, setMasterTeacherEmail] = useSecurePersistentState('mra_master_teacher_email', '');
 const [isBoundTeacherDevice, setIsBoundTeacherDevice] = useSecurePersistentState('mra_is_teacher_device', false);
 const [selectedRole, setSelectedRole] = useState(() => {
+if (supabaseClient) return null;
 try {
 const rawMail = window.localStorage.getItem('mra_master_teacher_email');
 const rawDev = window.localStorage.getItem('mra_is_teacher_device');
@@ -10636,6 +10654,23 @@ return null;
 const [isRemoteRecovery, setIsRemoteRecovery] = useState(false);
 const [secretLogoTaps, setSecretLogoTaps] = useState(0);
 const [isTeacherAuthenticated, setIsTeacherAuthenticated] = useState(false);
+useEffect(() => {
+if (!supabaseClient) return;
+let active = true;
+getVerifiedSessionUser().then((verifiedUser) => {
+if (!active) return;
+if (verifiedUser && getVerifiedRole(verifiedUser) === 'teacher') {
+setIsTeacherAuthenticated(true);
+setSelectedRole('admin');
+} else {
+try {
+window.localStorage.removeItem('mra_is_teacher_device');
+window.localStorage.removeItem('mra_master_teacher_email');
+} catch (_) {}
+}
+});
+return () => { active = false; };
+}, []);
 useEffect(() => {
 document.documentElement.lang = lang;
 document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
