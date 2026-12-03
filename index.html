@@ -141,6 +141,63 @@
 </div>
 </noscript>
 <div id="root"></div><script type="text/babel">const { useState, useEffect, useRef } = React;
+const MraLoadingBus = (() => {
+let counter = 0;
+let currentLabel = 'جارٍ التحميل...';
+const listeners = new Set();
+const emit = () => {
+const snapshot = { loading: counter > 0, count: counter, label: currentLabel };
+listeners.forEach((fn) => {
+try { fn(snapshot); } catch (_) {}
+});
+};
+return {
+start(label = 'جارٍ التحميل...') {
+counter += 1;
+if (label) currentLabel = String(label);
+emit();
+},
+stop() {
+counter = Math.max(0, counter - 1);
+if (counter === 0) currentLabel = 'جارٍ التحميل...';
+emit();
+},
+async wrap(label, asyncFn) {
+this.start(label);
+try {
+return await asyncFn();
+} finally {
+this.stop();
+}
+},
+subscribe(fn) {
+listeners.add(fn);
+fn({ loading: counter > 0, count: counter, label: currentLabel });
+return () => listeners.delete(fn);
+}
+};
+})();
+function useGlobalLoadingStatus() {
+const [status, setStatus] = useState({ loading: false, count: 0, label: 'جارٍ التحميل...' });
+useEffect(() => MraLoadingBus.subscribe(setStatus), []);
+return status;
+}
+function GlobalLoadingIndicator() {
+const { loading, label } = useGlobalLoadingStatus();
+if (!loading) return null;
+return (
+<div
+dir="rtl"
+role="status"
+aria-live="polite"
+className="fixed top-4 left-1/2 -translate-x-1/2 z-[10005] pointer-events-none px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-cyan-400/50 text-white shadow-2xl flex items-center gap-2.5 backdrop-blur-md"
+>
+<span className="w-4 h-4 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin shrink-0" />
+<span className="text-xs font-black text-cyan-200">{label || 'جارٍ التحميل...'}</span>
+</div>
+);
+}
+
 const SUPABASE_CONFIG = {
 url: 'https://hcgnqhbfvubhwbmlkzod.supabase.co',
 anonKey: 'sb_publishable_LeZEeRRFBG2T_Ccx13-zOw_VDZ5wx-O',
@@ -2984,11 +3041,11 @@ return;
 let found = [];
 let cloudParentPayload = null;
 try {
-const { data: repData, error: repErr } = await supabaseClient.rpc('parent_report_rpc', {
+const { data: repData, error: repErr } = await MraLoadingBus.wrap('جارٍ جلب تقرير الطالب لولي الأمر...', () => supabaseClient.rpc('parent_report_rpc', {
 p_parent_phone: cleanPhone,
 p_student_code: cleanCode,
 p_last4: cleanLast4
-});
+}));
 if (!repErr && repData && Array.isArray(repData.students)) {
 found = repData.students;
 cloudParentPayload = repData;
@@ -4252,6 +4309,59 @@ if (!supabaseClient || !student?.divisionId) return;
 let active = true;
 (async () => {
 try {
+try { await supabaseClient.rpc('cleanup_expired_platform_items_rpc'); } catch (_) {}
+const nowIso = new Date().toISOString();
+const { data: cmtRows, error: cmtErr } = await supabaseClient
+.from('comments')
+.select('id, division_id, student_name, student_code, lecture_title, body, created_at, expires_at')
+.eq('division_id', student.divisionId)
+.gt('expires_at', nowIso)
+.order('created_at', { ascending: false })
+.limit(150);
+if (!cmtErr && Array.isArray(cmtRows) && active && typeof setComments === 'function') {
+let storeRepliesMap = new Map();
+try {
+const { data: stCmt } = await supabaseClient.from('platform_store').select('payload').eq('store_key', 'mra_comments').maybeSingle();
+if (Array.isArray(stCmt?.payload)) {
+stCmt.payload.forEach((sc) => {
+if (sc && sc.id && Array.isArray(sc.replies) && sc.replies.length > 0) {
+storeRepliesMap.set(String(sc.id), sc.replies);
+}
+});
+}
+} catch (_) {}
+setComments((prev) => {
+const prevArr = Array.isArray(prev) ? prev : [];
+const prevById = new Map(prevArr.map((x) => [String(x.id), x]));
+const mapped = cmtRows.map((r) => {
+const old = prevById.get(String(r.id)) || {};
+return {
+id: r.id,
+divisionId: r.division_id || student.divisionId,
+lectureTitle: r.lecture_title || old.lectureTitle || 'استفسار عام في المنهج',
+studentName: r.student_name || old.studentName || 'طالب',
+studentCode: r.student_code || old.studentCode || '',
+text: r.body || old.text || '',
+time: r.created_at ? new Date(r.created_at).toLocaleString('ar-EG') : (old.time || 'الآن'),
+createdAtIso: r.created_at || old.createdAtIso,
+expiresAt: r.expires_at || old.expiresAt,
+replies: Array.isArray(old.replies) && old.replies.length > 0 ? old.replies : (storeRepliesMap.get(String(r.id)) || [])
+};
+});
+const otherDivs = prevArr.filter((x) => x && x.divisionId !== student.divisionId);
+return [...mapped, ...otherDivs];
+});
+}
+} catch (_) {}
+})();
+return () => { active = false; };
+}, [student?.divisionId]);
+
+useEffect(() => {
+if (!supabaseClient || !student?.divisionId) return;
+let active = true;
+(async () => {
+try {
 const [{ data: cloudLecs, error: lecErr }, { data: cloudQzs, error: qzErr }] = await Promise.all([
 supabaseClient.from('lectures').select('id').eq('division_id', student.divisionId),
 supabaseClient.from('quizzes').select('id').eq('division_id', student.divisionId)
@@ -4657,7 +4767,7 @@ let gradedOnServer = false;
 let gradeFailMsg = '';
 if (supabaseClient) {
 try {
-const { data: rpcQuiz, error: rpcQuizErr } = await supabaseClient.rpc('submit_quiz_rpc', {
+const { data: rpcQuiz, error: rpcQuizErr } = await MraLoadingBus.wrap('جارٍ تسليم الكويز وحفظ النتيجة...', () => supabaseClient.rpc('submit_quiz_rpc', {
 p_quiz_id: activeQuiz.id,
 p_division_id: student?.divisionId || 'div-1',
 p_student_name: student?.fullName || 'طالب المنصة',
@@ -4672,7 +4782,7 @@ p_time_taken: durationText,
 p_cheating_attempts: finalStrikes,
 p_cheating_snapshots: finalSnaps,
 p_failed_by_cheating: Boolean(failedByCheating)
-});
+}));
 if (!rpcQuizErr && rpcQuiz && rpcQuiz.ok === true) {
 computedScore = Number(rpcQuiz.score) || 0;
 maxScoreVal = Number(rpcQuiz.max_score) || maxScoreVal;
@@ -4775,10 +4885,10 @@ return;
 let authUser = null;
 let authFailed = false;
 if (supabaseClient) {
-const { data: authData, error: authErr } = await supabaseClient.auth.signInWithPassword({
+const { data: authData, error: authErr } = await MraLoadingBus.wrap('جارٍ تسجيل الدخول...', () => supabaseClient.auth.signInWithPassword({
 email: cleanEmail,
 password: loginPassword
-});
+}));
 if (!authErr && authData?.user) {
 authUser = authData.user;
 } else {
@@ -4856,8 +4966,9 @@ new Set([...hydratedStudent.subscribedMonths, ...cloudMonthIds])
 }
 }
 if (hydratedStudent.boundDevice && hydratedStudent.boundDevice !== deviceFingerprint) {
+try { await supabaseClient.auth.signOut(); } catch (_) {}
 setLoginError(
-'⛔ هذا الحساب مرتبط بجهاز آخر. تواصل مع المستر لإعادة ضبط الجهاز المسموح.'
+'⛔ هذا الحساب مرتبط بجهاز آخر. اطلب من المستر الضغط على «🔓 فك الجهاز» من سجل الطلاب ثم أعد المحاولة.'
 );
 return;
 }
@@ -4921,7 +5032,7 @@ window.location &&
 /^https?:\/\//i.test(window.location.href || '')
 ? window.location.origin + window.location.pathname
 : undefined;
-const { data: signUpData, error: signUpErr } = await supabaseClient.auth.signUp({
+const { data: signUpData, error: signUpErr } = await MraLoadingBus.wrap('جارٍ إنشاء الحساب وإرسال رابط التفعيل...', () => supabaseClient.auth.signUp({
 email: cleanEmail,
 password: regForm.password,
 options: {
@@ -4933,7 +5044,7 @@ parent_phone: cleanPrPhone,
 division_id: regForm.divisionId
 }
 }
-});
+}));
 if (signUpErr) {
 setRegErrors({ email: `تعذر إنشاء الحساب (${sanitizeText(signUpErr.message || 'تحقق من البيانات أو إعدادات البريد في Supabase', 140)}).` });
 return;
@@ -5049,11 +5160,11 @@ if (supabaseClient) {
 try {
 let rpcData = null;
 let rpcErr = null;
-const primaryRpc = await supabaseClient.rpc('redeem_voucher_code_rpc', {
+const primaryRpc = await MraLoadingBus.wrap('جارٍ التحقق من كود الشهر وتفعيله...', () => supabaseClient.rpc('redeem_voucher_code_rpc', {
 p_code: code,
 p_division_id: targetDivisionId,
 p_month_id: targetMonthId
-});
+}));
 if (primaryRpc.error && /function .* does not exist/i.test(String(primaryRpc.error.message || ''))) {
 const legacyRpc = await supabaseClient.rpc('redeem_month_voucher_rpc', {
 p_code: code,
@@ -7194,10 +7305,10 @@ return;
 }
 if (supabaseClient) {
 try {
-const { data, error } = await supabaseClient.auth.signInWithPassword({
+const { data, error } = await MraLoadingBus.wrap('جارٍ التحقق من بيانات حساب المستر...', () => supabaseClient.auth.signInWithPassword({
 email: cleanMail,
 password: loginPassInput
-});
+}));
 if (error) {
 setLoginPassError(`تعذر تسجيل الدخول: ${sanitizeText(error.message || 'خطأ من Supabase Auth', 180)}`);
 return;
@@ -7227,14 +7338,17 @@ return;
 }
 setLoginPassError('');
 setFailedLoginCount(0);
+setLoginPassInput('');
 try {
 if (cleanMail && onBindMasterTeacherEmail) {
 onBindMasterTeacherEmail(cleanMail);
 }
-} catch (errBind) {}
+} catch (errBind) {
+console.warn('[MRA] bind master teacher email warning:', errBind?.message || errBind);
+}
 setIsTeacherLoggedIn(true);
 setAuthStep('dashboard');
-onTeacherAuthenticatedChange(true);
+if (onTeacherAuthenticatedChange) onTeacherAuthenticatedChange(true);
 showToast('أهلاً بك يا مستر — تم تسجيل الدخول عبر Supabase Auth بنجاح.');
 };
 const handleBindEmailSubmit = (e) => {
@@ -7907,11 +8021,8 @@ setQuizzes((prev) => [...prev, newQuiz]);
 if (supabaseClient) {
 try {
 let { data: pubSess } = await supabaseClient.auth.getSession();
-if (!pubSess?.session?.user && teacherEmailInput && loginPassInput) {
-await supabaseClient.auth.signInWithPassword({
-email: sanitizeText(teacherEmailInput, 100).trim().toLowerCase(),
-password: loginPassInput
-}).catch(() => {});
+if (!pubSess?.session?.user && supabaseClient.auth.refreshSession) {
+await supabaseClient.auth.refreshSession().catch(() => {});
 const refreshed = await supabaseClient.auth.getSession();
 pubSess = refreshed.data;
 }
@@ -8062,6 +8173,47 @@ setStudentForm({ fullName: '', email: '', studentPhone: '', parentPhone: '' });
 showToast('تم حفظ بيانات الطالب ورقمه ورقم ولي أمره بنجاح');
 };
 const [deletingHwRoomId, setDeletingHwRoomId] = useState(null);
+useEffect(() => {
+if (!isTeacherLoggedIn || !supabaseClient || !selectedDivisionId) return;
+let active = true;
+(async () => {
+try {
+try { await supabaseClient.rpc('cleanup_expired_platform_items_rpc'); } catch (_) {}
+const nowIso = new Date().toISOString();
+const { data: cmtRows, error: cmtErr } = await supabaseClient
+.from('comments')
+.select('id, division_id, student_name, student_code, lecture_title, body, created_at, expires_at')
+.eq('division_id', selectedDivisionId)
+.gt('expires_at', nowIso)
+.order('created_at', { ascending: false })
+.limit(200);
+if (!cmtErr && Array.isArray(cmtRows) && active && typeof setComments === 'function') {
+setComments((prev) => {
+const prevArr = Array.isArray(prev) ? prev : [];
+const prevById = new Map(prevArr.map((x) => [String(x.id), x]));
+const mapped = cmtRows.map((r) => {
+const old = prevById.get(String(r.id)) || {};
+return {
+id: r.id,
+divisionId: r.division_id || selectedDivisionId,
+lectureTitle: r.lecture_title || old.lectureTitle || 'استفسار عام في المنهج',
+studentName: r.student_name || old.studentName || 'طالب',
+studentCode: r.student_code || old.studentCode || '',
+text: r.body || old.text || '',
+time: r.created_at ? new Date(r.created_at).toLocaleString('ar-EG') : (old.time || 'الآن'),
+createdAtIso: r.created_at || old.createdAtIso,
+expiresAt: r.expires_at || old.expiresAt,
+replies: Array.isArray(old.replies) ? old.replies : []
+};
+});
+const otherDivs = prevArr.filter((x) => x && x.divisionId !== selectedDivisionId);
+return [...mapped, ...otherDivs];
+});
+}
+} catch (_) {}
+})();
+return () => { active = false; };
+}, [isTeacherLoggedIn, selectedDivisionId]);
 useEffect(() => {
 if (!isTeacherLoggedIn || !supabaseClient) return;
 let active = true;
@@ -9083,6 +9235,11 @@ replies: [
 )
 );
 setReplyDrafts({ ...replyDrafts, [cmt.id]: '' });
+if (supabaseClient) {
+const updatedReplies = [...(Array.isArray(cmt.replies) ? cmt.replies : []), { id: `rep-${Date.now()}`, author: 'مستر Mr.A Elqweay (إدارة المنصة)', text: txt, time: 'الآن' }];
+const nextAllComments = (Array.isArray(comments) ? comments : []).map((item) => item.id === cmt.id ? { ...item, replies: updatedReplies } : item);
+syncRowToRelationalTable('platform_store', { store_key: 'mra_comments', payload: nextAllComments, updated_at: new Date().toISOString() }, 'store_key').catch(() => {});
+}
 showToast('تم إضافة ردك أسفل تعليق الطالب ✓');
 }}
 className="flex gap-2 pt-1"
@@ -10923,6 +11080,7 @@ e.preventDefault();
 className="min-h-screen bg-slate-950 relative"
 >
 <ChemistryBackgroundPattern />
+<GlobalLoadingIndicator />
 {!isOnline && (
 <div
 dir="rtl"
