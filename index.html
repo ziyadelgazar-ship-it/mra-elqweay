@@ -1312,7 +1312,9 @@ async function syncPlatformNotificationToCloud(notifObj) {
 if (!supabaseClient || !notifObj) return { ok: false, error: 'no-client' };
 const createdAtIso = notifObj.createdAtIso || new Date().toISOString();
 const expiresAtIso = notifObj.expiresAt || new Date(Date.parse(createdAtIso) + NOTIFICATION_TTL_MS).toISOString();
-const payloadRow = {
+const res = await syncRowToRelationalTable(
+'platform_notifications',
+{
 id: notifObj.id,
 audience: notifObj.audience || 'students',
 division_id: notifObj.divisionId || 'all',
@@ -1320,25 +1322,9 @@ title: notifObj.title || 'إشعار من المستر',
 message: notifObj.message || '',
 created_at: createdAtIso,
 expires_at: expiresAtIso
-};
-let rpcHandled = false;
-try {
-const { data: rpcRes, error: rpcErr } = await supabaseClient.rpc('send_platform_notification_rpc', {
-p_id: payloadRow.id,
-p_audience: payloadRow.audience,
-p_division_id: payloadRow.division_id,
-p_title: payloadRow.title,
-p_message: payloadRow.message,
-p_created_at: payloadRow.created_at,
-p_expires_at: payloadRow.expires_at
-});
-if (!rpcErr && rpcRes !== null) {
-rpcHandled = true;
-}
-} catch (_) {}
-const res = rpcHandled
-? { ok: true, error: null }
-: await syncRowToRelationalTable('platform_notifications', payloadRow, 'id');
+},
+'id'
+);
 try {
 const { data: existingStore } = await supabaseClient
 .from('platform_store')
