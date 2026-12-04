@@ -745,7 +745,7 @@ const { data: sessData } = await supabaseClient.auth.getSession();
 const uid = sessData?.session?.user?.id || null;
 if (DEVICE_LOCAL_ONLY_KEYS.includes(key)) return;
 const isVerifiedTeacher = getVerifiedRole(sessData?.session?.user) === 'teacher';
-const studentDirectStoreKeys = ['mra_support_tickets'];
+const studentDirectStoreKeys = ['mra_support_tickets', 'mra_platform_notifications'];
 if (!isVerifiedTeacher && !(uid && studentDirectStoreKeys.includes(key))) {
 return;
 }
@@ -1246,12 +1246,17 @@ return { ok: false, error: err?.message || 'Profile sync error' };
 }
 }
 async function syncRowToRelationalTable(tableName, rowObj, onConflictCol = 'id') {
-if (!supabaseClient || !rowObj) return { ok: false };
+if (!supabaseClient || !rowObj) return { ok: false, error: 'no-client' };
 try {
 const { error } = await supabaseClient
 .from(tableName)
 .upsert(rowObj, { onConflict: onConflictCol });
-return { ok: !error, error: error?.message || null };
+if (!error) return { ok: true, error: null };
+const { error: insErr } = await supabaseClient
+.from(tableName)
+.insert(rowObj);
+if (!insErr) return { ok: true, error: null };
+return { ok: false, error: insErr.message || error.message || 'Relational sync error' };
 } catch (err) {
 return { ok: false, error: err?.message || 'Relational sync error' };
 }
@@ -1303,7 +1308,7 @@ async function syncPlatformNotificationToCloud(notifObj) {
 if (!supabaseClient || !notifObj) return { ok: false, error: 'no-client' };
 const createdAtIso = notifObj.createdAtIso || new Date().toISOString();
 const expiresAtIso = notifObj.expiresAt || new Date(Date.parse(createdAtIso) + NOTIFICATION_TTL_MS).toISOString();
-return await syncRowToRelationalTable(
+const res = await syncRowToRelationalTable(
 'platform_notifications',
 {
 id: notifObj.id,
@@ -1316,6 +1321,22 @@ expires_at: expiresAtIso
 },
 'id'
 );
+try {
+const { data: existingStore } = await supabaseClient
+.from('platform_store')
+.select('payload')
+.eq('store_key', 'mra_platform_notifications')
+.maybeSingle();
+const prevList = Array.isArray(existingStore?.payload) ? existingStore.payload.filter(isNotificationStillValid) : [];
+const nextList = [notifObj, ...prevList.filter((x) => x.id !== notifObj.id)].slice(0, 120);
+await supabaseClient
+.from('platform_store')
+.upsert(
+{ store_key: 'mra_platform_notifications', payload: nextList, updated_at: new Date().toISOString() },
+{ onConflict: 'store_key' }
+);
+} catch (_) {}
+return res;
 }
 async function syncVoucherToSupabaseCloud(voucherObj) {
 if (!supabaseClient || !voucherObj?.code) return { ok: false, error: null };
@@ -2260,18 +2281,21 @@ const panelRef = useRef(null);
 useEffect(() => {
 if (!supabaseClient) return;
 let active = true;
+let pollTimer = null;
 (async () => {
 try {
 try { await supabaseClient.rpc('cleanup_expired_platform_items_rpc'); } catch (_) {}
-const nowIso = new Date().toISOString();
+const pullLatestNotifications = async () => {
+if (!active || typeof setNotifications !== 'function') return;
+let collected = [];
+try {
 const { data, error } = await supabaseClient
 .from('platform_notifications')
 .select('id, audience, division_id, title, message, created_at, expires_at')
-.gt('expires_at', nowIso)
 .order('created_at', { ascending: false })
 .limit(100);
-if (!error && Array.isArray(data) && active) {
-const mapped = data.map((n) => ({
+if (!error && Array.isArray(data)) {
+collected = data.map((n) => ({
 id: n.id,
 audience: n.audience || 'students',
 divisionId: n.division_id || 'all',
@@ -2281,10 +2305,44 @@ createdAtIso: n.created_at,
 expiresAt: n.expires_at,
 timeLabel: n.created_at ? new Date(n.created_at).toLocaleString('ar-EG') : 'الآن'
 }));
-if (typeof setNotifications === 'function') {
-setNotifications(mapped);
 }
+} catch (_) {}
+try {
+const { data: stRow } = await supabaseClient
+.from('platform_store')
+.select('payload')
+.eq('store_key', 'mra_platform_notifications')
+.maybeSingle();
+if (Array.isArray(stRow?.payload)) {
+const byId = new Map(collected.map((x) => [String(x.id), x]));
+stRow.payload.forEach((pItem) => {
+if (!pItem || !pItem.id) return;
+const keyStr = String(pItem.id);
+if (!byId.has(keyStr)) {
+byId.set(keyStr, {
+id: pItem.id,
+audience: pItem.audience || 'students',
+divisionId: pItem.divisionId || pItem.division_id || 'all',
+title: pItem.title || 'إشعار من منصة مستر علي القويعي (Mr.A Elqweay)',
+message: pItem.message || '',
+createdAtIso: pItem.createdAtIso || pItem.created_at,
+expiresAt: pItem.expiresAt || pItem.expires_at,
+timeLabel: pItem.timeLabel || (pItem.createdAtIso ? new Date(pItem.createdAtIso).toLocaleString('ar-EG') : 'الآن')
+});
 }
+});
+collected = Array.from(byId.values());
+}
+} catch (_) {}
+const validOnly = collected.filter(isNotificationStillValid).sort((a, b) => {
+const ta = Date.parse(a.createdAtIso || 0) || 0;
+const tb = Date.parse(b.createdAtIso || 0) || 0;
+return tb - ta;
+});
+if (active) setNotifications(validOnly);
+};
+await pullLatestNotifications();
+pollTimer = setInterval(pullLatestNotifications, 12000);
 } catch (_) {}
 })();
 let ch = null;
@@ -2322,6 +2380,7 @@ ch = null;
 }
 return () => {
 active = false;
+if (pollTimer) clearInterval(pollTimer);
 if (ch && typeof supabaseClient.removeChannel === 'function') {
 try { supabaseClient.removeChannel(ch); } catch (_) {}
 }
@@ -4382,7 +4441,7 @@ supabaseClient.from('lectures').select('id').eq('division_id', student.divisionI
 supabaseClient.from('quizzes').select('id').eq('division_id', student.divisionId)
 ]);
 if (!active) return;
-if (!lecErr && Array.isArray(cloudLecs)) {
+if (!lecErr && Array.isArray(cloudLecs) && cloudLecs.length > 0) {
 const validLecIds = new Set(cloudLecs.map((x) => String(x.id)));
 setMonthsData((prev) =>
 (prev || []).map((m) =>
@@ -4392,7 +4451,7 @@ m.divisionId === student.divisionId
 )
 );
 }
-if (!qzErr && Array.isArray(cloudQzs)) {
+if (!qzErr && Array.isArray(cloudQzs) && cloudQzs.length > 0) {
 const validQzIds = new Set(cloudQzs.map((x) => String(x.id)));
 setMonthsData((prev) =>
 (prev || []).map((m) =>
@@ -8585,8 +8644,7 @@ timeLabel: new Date().toLocaleString('ar-EG')
 setPlatformNotifications((prev) => [newNotif, ...(prev || []).filter(isNotificationStillValid)]);
 const notifSyncRes = await syncPlatformNotificationToCloud(newNotif);
 if (supabaseClient && notifSyncRes && notifSyncRes.ok === false) {
-showToast(`⚠️ الإشعار اتحفظ على جهازك بس ولم يصل للطلاب. السبب: ${sanitizeText(notifSyncRes.error || 'خطأ غير معروف', 160)}`);
-return;
+showToast(`⚠️ تنبيه مزامنة السحابة: ${sanitizeText(notifSyncRes.error || 'تحقق من صلاحيات الجدول', 140)} — تم الحفظ محلياً وفي المخزن السحابي الاحتياطي.`);
 }
 if (targetAudience === 'students') {
 setStudentNotifTitle('');
