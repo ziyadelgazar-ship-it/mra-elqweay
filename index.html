@@ -1300,10 +1300,10 @@ expires_at: expiresAtIso
 );
 }
 async function syncPlatformNotificationToCloud(notifObj) {
-if (!supabaseClient || !notifObj) return;
+if (!supabaseClient || !notifObj) return { ok: false, error: 'no-client' };
 const createdAtIso = notifObj.createdAtIso || new Date().toISOString();
 const expiresAtIso = notifObj.expiresAt || new Date(Date.parse(createdAtIso) + NOTIFICATION_TTL_MS).toISOString();
-await syncRowToRelationalTable(
+return await syncRowToRelationalTable(
 'platform_notifications',
 {
 id: notifObj.id,
@@ -8583,7 +8583,11 @@ expiresAt: expiresAtIso,
 timeLabel: new Date().toLocaleString('ar-EG')
 };
 setPlatformNotifications((prev) => [newNotif, ...(prev || []).filter(isNotificationStillValid)]);
-await syncPlatformNotificationToCloud(newNotif);
+const notifSyncRes = await syncPlatformNotificationToCloud(newNotif);
+if (supabaseClient && notifSyncRes && notifSyncRes.ok === false) {
+showToast(`⚠️ الإشعار اتحفظ على جهازك بس ولم يصل للطلاب. السبب: ${sanitizeText(notifSyncRes.error || 'خطأ غير معروف', 160)}`);
+return;
+}
 if (targetAudience === 'students') {
 setStudentNotifTitle('');
 setStudentNotifBody('');
