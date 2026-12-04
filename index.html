@@ -1230,6 +1230,16 @@ updated_at: new Date().toISOString()
 const { error } = await supabaseClient
 .from('student_profiles')
 .upsert(rowPayload, { onConflict: 'user_id' });
+if (!error) {
+try {
+const { data: srvProfile } = await supabaseClient
+.from('student_profiles')
+.select('student_code')
+.eq('user_id', uid)
+.maybeSingle();
+if (srvProfile && srvProfile.student_code) studentObj.studentCode = srvProfile.student_code;
+} catch (_) {}
+}
 return { ok: !error, error: error?.message || null };
 } catch (err) {
 return { ok: false, error: err?.message || 'Profile sync error' };
@@ -1245,29 +1255,6 @@ return { ok: !error, error: error?.message || null };
 } catch (err) {
 return { ok: false, error: err?.message || 'Relational sync error' };
 }
-}
-async function syncQuizAttemptToRelational(attemptObj) {
-if (!supabaseClient || !attemptObj) return;
-const { data: sess } = await supabaseClient.auth.getSession();
-const uid = sess?.session?.user?.id || null;
-await syncRowToRelationalTable(
-'quiz_attempts',
-{
-id: attemptObj.id,
-quiz_id: attemptObj.quizId,
-division_id: attemptObj.divisionId || 'div-1',
-student_id: uid,
-student_email: attemptObj.studentEmail || '',
-student_name: attemptObj.studentName || '',
-parent_phone: attemptObj.parentPhone || null,
-score: Number(attemptObj.score) || 0,
-max_score: Number(attemptObj.maxScore) || 30,
-time_taken: attemptObj.timeTaken || '',
-cheating_attempts: Number(attemptObj.cheatingAttempts) || 0,
-cheating_snapshots: Array.isArray(attemptObj.cheatingSnapshots) ? attemptObj.cheatingSnapshots : []
-},
-'id'
-);
 }
 async function syncHomeworkSubmissionToRelational(subObj) {
 if (!supabaseClient || !subObj) return;
@@ -2288,7 +2275,7 @@ const mapped = data.map((n) => ({
 id: n.id,
 audience: n.audience || 'students',
 divisionId: n.division_id || 'all',
-title: n.title || 'إشعار من مستر علي القويعي',
+title: n.title || 'إشعار من منصة مستر علي القويعي (Mr.A Elqweay)',
 message: n.message || '',
 createdAtIso: n.created_at,
 expiresAt: n.expires_at,
@@ -2316,7 +2303,7 @@ const item = {
 id: n.id,
 audience: n.audience || 'students',
 divisionId: n.division_id || 'all',
-title: n.title || 'إشعار من مستر علي القويعي',
+title: n.title || 'إشعار من منصة مستر علي القويعي (Mr.A Elqweay)',
 message: n.message || '',
 createdAtIso: n.created_at,
 expiresAt: n.expires_at,
@@ -3046,6 +3033,10 @@ p_parent_phone: cleanPhone,
 p_student_code: cleanCode,
 p_last4: cleanLast4
 }));
+if (!repErr && repData && repData.error === 'rate_limited') {
+setErrorMsg(sanitizeText(repData.message || 'محاولات كتير غلط. استنى 15 دقيقة وجرّب تاني.', 160));
+return;
+}
 if (!repErr && repData && Array.isArray(repData.students)) {
 found = repData.students;
 cloudParentPayload = repData;
@@ -3764,9 +3755,9 @@ setMsgs((prev) => [...prev.slice(-20), { role: 'bot', text: botReply }]);
 })().finally(() => setIsReplying(false));
 };
 return (
-<div dir="rtl" className="fixed bottom-5 right-5 z-40">
+<div dir="rtl" className="fixed bottom-4 left-4 z-40 flex flex-col items-end">
 {isOpen && (
-<div className="mb-3 w-80 sm:w-96 rounded-3xl bg-slate-900 border border-emerald-500/40 shadow-2xl overflow-hidden text-white">
+<div className="mb-3 w-80 sm:w-96 max-w-[calc(100vw-2rem)] rounded-3xl bg-slate-900 border border-emerald-500/40 shadow-2xl overflow-hidden text-white">
 <div className="p-4 bg-gradient-to-l from-emerald-600 to-cyan-700 flex items-center justify-between">
 <div className="flex items-center gap-2.5">
 <Headphones className="w-5 h-5 text-white" />
@@ -3827,10 +3818,11 @@ className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text
 <button
 type="button"
 onClick={() => setIsOpen(!isOpen)}
-className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-extrabold text-xs shadow-2xl cursor-pointer"
+title="خدمة عملاء المنصة (AI)"
+aria-label="خدمة عملاء المنصة"
+className="w-12 h-12 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 hover:from-emerald-400 hover:to-cyan-500 text-white flex items-center justify-center shadow-xl shadow-emerald-950/50 border border-emerald-300/30 transition-transform hover:scale-105 active:scale-95 cursor-pointer"
 >
 <Headphones className="w-5 h-5" />
-<span>خدمة العملاء</span>
 </button>
 </div>
 );
@@ -3919,6 +3911,29 @@ return 'FP-DEVICE01-EG';
 }
 });
 const [student, setStudent] = useState(() => previewStudent || null);
+const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState(false);
+const [recoveryNewPass, setRecoveryNewPass] = useState('');
+const [recoveryConfirmPass, setRecoveryConfirmPass] = useState('');
+const [recoveryErrorMsg, setRecoveryErrorMsg] = useState('');
+const [isSavingRecoveryPass, setIsSavingRecoveryPass] = useState(false);
+useEffect(() => {
+if (!supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.onAuthStateChange !== 'function') return undefined;
+try {
+const hashOrSearch = String((window.location?.hash || '') + (window.location?.search || ''));
+if (hashOrSearch.includes('type=recovery')) {
+setIsPasswordRecoveryMode(true);
+}
+} catch (_) {}
+const sub = supabaseClient.auth.onAuthStateChange((event) => {
+if (event === 'PASSWORD_RECOVERY') {
+setIsPasswordRecoveryMode(true);
+setRecoveryErrorMsg('');
+}
+});
+return () => {
+try { sub?.data?.subscription?.unsubscribe?.(); } catch (_) {}
+};
+}, []);
 useEffect(() => {
 if (previewStudent) {
 setStudent(previewStudent);
@@ -4652,10 +4667,10 @@ nextPrev[i / 4] = (imgData[i] + imgData[i + 1] + imgData[i + 2]) / 3;
 prevFrame = nextPrev;
 const now = Date.now();
 if (now - lastAlertAt < 8000) return;
-if (avgBrightness < 12) {
+if (avgBrightness < 8) {
 lastAlertAt = now;
 recordCheatingViolation('حجب الكاميرا أو إظلام شديد أمام العدسة');
-} else if (avgDiff > 34) {
+} else if (avgDiff > 44) {
 lastAlertAt = now;
 recordCheatingViolation('حركة مفاجئة أو تبديل شخص أمام الكاميرا');
 }
@@ -4868,6 +4883,11 @@ maxScore: maxScoreVal
 isSubmittingQuizRef.current = false;
 }
 };
+const withTimeoutGuard = (promise, ms = 12000, label = 'انتهت مهلة الاتصال') =>
+Promise.race([
+promise,
+new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))
+]);
 const handleLoginSubmit = async (e) => {
 e.preventDefault();
 const rate = GlobalRateGuard.check('student-login', 5, 10000);
@@ -4882,22 +4902,32 @@ if (!cleanEmail || !loginPassword.trim()) {
 setLoginError('يرجى إدخال الإيميل الشخصي وكلمة المرور.');
 return;
 }
-let authUser = null;
-let authFailed = false;
-if (supabaseClient) {
-const { data: authData, error: authErr } = await MraLoadingBus.wrap('جارٍ تسجيل الدخول...', () => supabaseClient.auth.signInWithPassword({
-email: cleanEmail,
-password: loginPassword
-}));
-if (!authErr && authData?.user) {
-authUser = authData.user;
-} else {
-authFailed = true;
-}
-}
 if (CLOUD_REQUIRED && !supabaseClient) {
 setLoginError(CLOUD_UNAVAILABLE_MSG);
 return;
+}
+let authUser = null;
+try {
+if (supabaseClient) {
+const { data: authData, error: authErr } = await MraLoadingBus.wrap(
+'جارٍ تسجيل الدخول...',
+() =>
+withTimeoutGuard(
+supabaseClient.auth.signInWithPassword({
+email: cleanEmail,
+password: loginPassword
+}),
+12000,
+'تأخر الرد من خادم تسجيل الدخول — تحقق من الإنترنت وحاول مرة أخرى.'
+)
+);
+if (authErr) {
+setLoginError(authErr.message ? `${GENERIC_AUTH_ERROR} (${sanitizeText(authErr.message, 120)})` : GENERIC_AUTH_ERROR);
+return;
+}
+if (authData?.user) {
+authUser = authData.user;
+}
 }
 if (supabaseClient && !authUser) {
 setLoginError(GENERIC_AUTH_ERROR);
@@ -4911,14 +4941,18 @@ return;
 let existing = null;
 if (supabaseClient && authUser) {
 try {
-const { data: mine, error: mineErr } = await supabaseClient.rpc('my_student_rpc');
+const { data: mine, error: mineErr } = await withTimeoutGuard(
+supabaseClient.rpc('my_student_rpc'),
+8000,
+'timeout'
+);
 if (!mineErr && mine && typeof mine === 'object' && !Array.isArray(mine) && mine.email) {
 existing = mine;
 }
 } catch (_) {}
 }
 if (!existing) {
-existing = students.find((s) => s.email.toLowerCase() === cleanEmail) || null;
+existing = (Array.isArray(students) ? students : []).find((s) => String(s?.email || '').toLowerCase() === cleanEmail) || null;
 }
 const enteredHash = await sha256Hex(loginPassword);
 if (!existing && !authUser) {
@@ -4948,15 +4982,20 @@ totalQuizPoints: 0,
 lectureLogs: []
 };
 if (!existing) {
-setStudents((prev) => [activeStudent, ...prev]);
+setStudents((prev) => [activeStudent, ...(Array.isArray(prev) ? prev : [])]);
 }
 let hydratedStudent = {
 ...activeStudent,
 subscribedMonths: Array.isArray(activeStudent.subscribedMonths) ? activeStudent.subscribedMonths : []
 };
 if (supabaseClient && activeStudent.email) {
-const cloudSubs = await fetchStudentCloudSubscriptions(activeStudent.email);
-if (cloudSubs.length > 0) {
+try {
+const cloudSubs = await withTimeoutGuard(
+fetchStudentCloudSubscriptions(activeStudent.email),
+7000,
+'timeout'
+);
+if (Array.isArray(cloudSubs) && cloudSubs.length > 0) {
 const cloudMonthIds = cloudSubs
 .filter((s) => s.division_id === hydratedStudent.divisionId)
 .map((s) => s.month_id);
@@ -4964,6 +5003,7 @@ hydratedStudent.subscribedMonths = Array.from(
 new Set([...hydratedStudent.subscribedMonths, ...cloudMonthIds])
 );
 }
+} catch (_) {}
 }
 if (hydratedStudent.boundDevice && hydratedStudent.boundDevice !== deviceFingerprint) {
 try { await supabaseClient.auth.signOut(); } catch (_) {}
@@ -4975,16 +5015,19 @@ return;
 if (!hydratedStudent.boundDevice) {
 hydratedStudent.boundDevice = deviceFingerprint;
 setStudents((prev) =>
-prev.map((st) =>
+(Array.isArray(prev) ? prev : []).map((st) =>
 st.email?.toLowerCase() === hydratedStudent.email.toLowerCase()
 ? { ...st, boundDevice: deviceFingerprint }
 : st
 )
 );
 }
-syncStudentProfileImmediately(hydratedStudent).catch(() => {});
+await syncStudentProfileImmediately(hydratedStudent).catch(() => {});
 setStudent(hydratedStudent);
 notify('أهلاً بك في منصة Mr.A Elqweay!');
+} catch (err) {
+setLoginError(sanitizeText(err?.message || 'حدث خطأ أثناء تسجيل الدخول، حاول مرة أخرى.', 180));
+}
 };
 const handleRegisterSubmit = async (e) => {
 e.preventDefault();
@@ -5086,7 +5129,7 @@ notify('📩 تم إرسال رسالة التفعيل إلى إيميلك — �
 return;
 }
 setStudents((prev) => [createdStudent, ...prev]);
-syncStudentProfileImmediately(createdStudent).catch(() => {});
+await syncStudentProfileImmediately(createdStudent).catch(() => {});
 setStudent(createdStudent);
 notify('تم إنشاء حسابك وحفظ بياناتك بنجاح!');
 };
@@ -5317,7 +5360,7 @@ type: 'signup'
 if (!otpErr && otpData?.user && otpData.user.email_confirmed_at) {
 const verifiedSt = { ...pendingVerification.student, id: otpData.user.id || pendingVerification.student.id };
 setStudents((prev) => [verifiedSt, ...prev.filter((s) => s.email?.toLowerCase() !== verifiedSt.email.toLowerCase())]);
-syncStudentProfileImmediately(verifiedSt).catch(() => {});
+await syncStudentProfileImmediately(verifiedSt).catch(() => {});
 setStudent(verifiedSt);
 setPendingVerification(null);
 notify('✅ تم تأكيد إيميلك بنجاح وتم تسجيل دخولك للمنصة!');
@@ -5334,7 +5377,7 @@ password: pendingVerification.password
 if (!loginTryErr && loginTry?.user && loginTry.user.email_confirmed_at) {
 const verifiedSt = { ...pendingVerification.student, id: loginTry.user.id || pendingVerification.student.id };
 setStudents((prev) => [verifiedSt, ...prev.filter((s) => s.email?.toLowerCase() !== verifiedSt.email.toLowerCase())]);
-syncStudentProfileImmediately(verifiedSt).catch(() => {});
+await syncStudentProfileImmediately(verifiedSt).catch(() => {});
 setStudent(verifiedSt);
 setPendingVerification(null);
 notify('✅ تم تأكيد الإيميل بنجاح وتم الدخول للمنصة!');
@@ -5427,6 +5470,124 @@ className="w-full py-3 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border bo
 </div>
 );
 }
+if (isPasswordRecoveryMode) {
+const handleSaveNewRecoveredPassword = async (e) => {
+e.preventDefault();
+setRecoveryErrorMsg('');
+if (recoveryNewPass.length < 8 || !/[A-Za-z]/.test(recoveryNewPass) || !/[0-9]/.test(recoveryNewPass)) {
+setRecoveryErrorMsg('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل وتحتوي على حروف وأرقام.');
+return;
+}
+if (recoveryNewPass !== recoveryConfirmPass) {
+setRecoveryErrorMsg('تأكيد كلمة المرور غير مطابق لكلمة المرور الجديدة.');
+return;
+}
+if (!supabaseClient) {
+setRecoveryErrorMsg(CLOUD_UNAVAILABLE_MSG);
+return;
+}
+setIsSavingRecoveryPass(true);
+try {
+const { error: updErr } = await MraLoadingBus.wrap(
+'جارٍ حفظ كلمة المرور الجديدة وحذف القديمة...',
+() =>
+withTimeoutGuard(
+supabaseClient.auth.updateUser({ password: recoveryNewPass }),
+12000,
+'تأخر الرد من الخادم أثناء حفظ كلمة المرور الجديدة.'
+)
+);
+if (updErr) {
+setRecoveryErrorMsg(sanitizeText(updErr.message || 'تعذر حفظ كلمة المرور الجديدة، تأكد من صلاحية الرابط.', 180));
+return;
+}
+setRecoveryNewPass('');
+setRecoveryConfirmPass('');
+setIsPasswordRecoveryMode(false);
+try {
+if (window.history && typeof window.history.replaceState === 'function') {
+window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+}
+} catch (_) {}
+try { await supabaseClient.auth.signOut(); } catch (_) {}
+setAuthTab('login');
+setLoginError('');
+notify('✅ تم حفظ كلمة المرور الجديدة وإلغاء القديمة بنجاح! سجل دخولك الآن بالرمز الجديد.');
+} catch (err) {
+setRecoveryErrorMsg(sanitizeText(err?.message || 'حدث خطأ أثناء حفظ كلمة المرور الجديدة.', 180));
+} finally {
+setIsSavingRecoveryPass(false);
+}
+};
+return (
+<div dir="rtl" className="max-w-md mx-auto px-4 py-14 relative z-10">
+<div className="p-7 rounded-3xl bg-slate-900/95 border border-cyan-500/45 text-white shadow-2xl space-y-5">
+<div className="text-center space-y-2">
+<div className="w-16 h-16 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-400 flex items-center justify-center mx-auto">
+<KeyRound className="w-8 h-8" />
+</div>
+<h2 className="text-xl font-black text-emerald-400">تعيين كلمة مرور جديدة</h2>
+<p className="text-xs text-slate-300 leading-relaxed">
+أدخل كلمة المرور الجديدة ليتم حفظها وإلغاء الرمز القديم نهائياً، ثم ادخل بها بعد ذلك.
+</p>
+</div>
+<form onSubmit={handleSaveNewRecoveredPassword} className="space-y-4">
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">أدخل الرمز الجديد *</label>
+<input
+type="password"
+dir="ltr"
+required
+maxLength={64}
+placeholder="8 أحرف على الأقل (حروف وأرقام)"
+value={recoveryNewPass}
+onChange={(e) => setRecoveryNewPass(e.target.value)}
+className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-right text-white outline-none focus:border-emerald-400"
+/>
+</div>
+<div>
+<label className="block text-xs font-bold mb-1.5 text-slate-300">تأكيد الرمز الجديد *</label>
+<input
+type="password"
+dir="ltr"
+required
+maxLength={64}
+placeholder="أعد كتابة الرمز الجديد"
+value={recoveryConfirmPass}
+onChange={(e) => setRecoveryConfirmPass(e.target.value)}
+className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm font-mono text-right text-white outline-none focus:border-cyan-400"
+/>
+</div>
+{recoveryErrorMsg && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold text-center">
+{recoveryErrorMsg}
+</div>
+)}
+<button
+type="submit"
+disabled={isSavingRecoveryPass}
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-black text-sm shadow-lg cursor-pointer disabled:opacity-60"
+>
+{isSavingRecoveryPass ? 'جارٍ الحفظ...' : 'حفظ الرمز الجديد'}
+</button>
+<button
+type="button"
+onClick={() => {
+setIsPasswordRecoveryMode(false);
+setRecoveryNewPass('');
+setRecoveryConfirmPass('');
+setRecoveryErrorMsg('');
+}}
+className="w-full py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer"
+>
+إلغاء والعودة لتسجيل الدخول
+</button>
+</form>
+</div>
+</div>
+);
+}
+
 if (!student) {
 return (
 <div
@@ -5776,6 +5937,10 @@ className="absolute left-3.5 top-3.5 text-slate-400 cursor-pointer"
 </button>
 </div>
 {regErrors.password && <p className="text-[11px] text-rose-400 font-bold mt-1">{regErrors.password}</p>}
+<div className="mt-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/35 text-amber-300 text-[11px] font-bold flex items-center gap-2 leading-relaxed">
+<Camera className="w-4 h-4 shrink-0 text-amber-400" />
+<span>📸 نصيحة مهمة: أظهر كلمة المرور من علامة العين وخُد لها لقطة شاشة (سكرين شوت) أو اكتبها في مكان آمن قبل الضغط على إنشاء الحساب علشان متنسهاش بعد كده!</span>
+</div>
 </div>
 <button
 type="submit"
@@ -5841,7 +6006,7 @@ className="watermark-float fixed z-40 pointer-events-none px-3 py-1 rounded-full
 {student.fullName} • {deviceFingerprint}
 </div>
 {toast && (
-<div className="fixed bottom-5 left-5 z-50 flex items-center gap-2.5 bg-emerald-600 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-emerald-400/40 font-extrabold text-xs sm:text-sm">
+<div className="fixed bottom-20 left-4 z-50 flex items-center gap-2.5 bg-emerald-600 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-emerald-400/40 font-extrabold text-xs sm:text-sm">
 <CheckCircle2 className="w-5 h-5 shrink-0" />
 <span>{toast}</span>
 </div>
@@ -6957,9 +7122,9 @@ className="px-6 py-3 rounded-xl bg-slate-800 text-white font-extrabold text-xs c
 </div>
 </div>
 )}
-<div className="fixed bottom-5 right-5 z-40">
+<div dir="rtl" className="fixed bottom-4 left-4 z-40 flex flex-col items-end">
 {isSupportOpen && (
-<div className="mb-3 w-80 sm:w-96 rounded-3xl bg-slate-900 border border-emerald-500/40 shadow-2xl overflow-hidden text-white">
+<div className="mb-3 w-80 sm:w-96 max-w-[calc(100vw-2rem)] rounded-3xl bg-slate-900 border border-emerald-500/40 shadow-2xl overflow-hidden text-white">
 <div className="p-4 bg-gradient-to-l from-emerald-600 to-cyan-700 flex items-center justify-between">
 <div className="flex items-center gap-2.5">
 <Headphones className="w-5 h-5 text-white" />
@@ -7001,11 +7166,13 @@ className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text
 </div>
 )}
 <button
+type="button"
 onClick={() => setIsSupportOpen(!isSupportOpen)}
-className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-extrabold text-xs shadow-2xl cursor-pointer"
+title={t.supportTitle}
+aria-label={t.supportTitle}
+className="w-12 h-12 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 hover:from-emerald-400 hover:to-cyan-500 text-white flex items-center justify-center shadow-xl shadow-emerald-950/50 border border-emerald-300/30 transition-transform hover:scale-105 active:scale-95 cursor-pointer"
 >
 <Headphones className="w-5 h-5" />
-<span>{t.supportTitle}</span>
 </button>
 </div>
 </div>
@@ -7219,6 +7386,8 @@ const [loginLockoutUntil, setLoginLockoutUntil] = useState(0);
 const [oldPassVerify, setOldPassVerify] = useState('');
 const [isOldPassVerified, setIsOldPassVerified] = useState(false);
 const [newPassInput, setNewPassInput] = useState('');
+const [confirmNewPassInput, setConfirmNewPassInput] = useState('');
+const [showTeacherNewPass, setShowTeacherNewPass] = useState(false);
 const [whatsappAuthorized, setWhatsappAuthorized] = useState(true);
 const [photoLoadError, setPhotoLoadError] = useState(false);
 const [selectedDivisionId, setSelectedDivisionId] = useState('div-1');
@@ -8393,7 +8562,7 @@ e.preventDefault();
 if (isSendingNotif) return;
 const rawTitle = targetAudience === 'students' ? studentNotifTitle : parentNotifTitle;
 const rawBody = targetAudience === 'students' ? studentNotifBody : parentNotifBody;
-const cleanTitle = sanitizeText(rawTitle, 100).trim() || (targetAudience === 'students' ? 'تنبيه هام من مستر علي القويعي' : 'رسالة هامة لولي الأمر من مستر علي القويعي');
+const cleanTitle = sanitizeText(rawTitle, 100).trim() || (targetAudience === 'students' ? 'تنبيه هام من منصة مستر علي القويعي (Mr.A Elqweay)' : 'رسالة هامة لولي الأمر من منصة مستر علي القويعي (Mr.A Elqweay)');
 const cleanBody = sanitizeText(rawBody, 800).trim();
 if (!cleanBody) {
 showToast('اكتب نص الرسالة أولاً قبل الإرسال.');
@@ -8683,13 +8852,13 @@ onClick={(e) => {
 e.stopPropagation();
 handleDeleteMonthCompletely(m);
 }}
-className={`ml-1 px-1.5 py-0.5 rounded-lg text-[11px] font-black transition-colors cursor-pointer ${
+className={`ml-1 p-1 rounded-lg transition-colors inline-flex items-center justify-center cursor-pointer ${
                           activeMonth.id === m.id
                             ? 'bg-black/25 hover:bg-rose-600 text-rose-100 hover:text-white'
                             : 'bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white'
                         }`}
 >
-×
+<Trash2 className="w-3.5 h-3.5" />
 </button>
 </div>
 ))}
@@ -9600,6 +9769,17 @@ monthLectures.map((lec) => (
 <button
 type="button"
 onClick={async () => {
+if (!window.confirm(`هل أنت متأكد من حذف المحاضرة "${lec.title}" ومسح ملفاتها المرفوعة نهائياً؟`)) return;
+const lecStoragePaths = Array.from(
+new Set(
+[
+extractPlatformStoragePath(lec.videoUrl),
+extractPlatformStoragePath(lec.docUrl),
+extractPlatformStoragePath(lec.homeworkUrl),
+extractPlatformStoragePath(lec.coverImage)
+].filter(Boolean)
+)
+);
 setLectures((prev) => prev.filter((item) => item.id !== lec.id));
 if (setMonthsData) {
 setMonthsData((prev) =>
@@ -9612,14 +9792,21 @@ m.id === (lec.monthId || activeMonth.id)
 }
 if (supabaseClient) {
 try {
+if (lecStoragePaths.length > 0) {
+await supabaseClient.storage.from(STORAGE_BUCKET_NAME).remove(lecStoragePaths);
+}
+} catch (_) {}
+try {
 await supabaseClient.from('lectures').delete().eq('id', lec.id);
 } catch (_) {}
 }
-showToast('تم حذف المحاضرة نهائياً من عند المستر ومن عند الطلاب');
+showToast('🗑️ تم حذف المحاضرة وملفاتها من السحابة نهائياً');
 }}
-className="text-xs text-rose-400 hover:underline font-bold cursor-pointer"
+title="حذف المحاضرة وملفاتها من السحابة"
+className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white text-xs font-bold transition-colors cursor-pointer"
 >
-حذف
+<Trash2 className="w-3.5 h-3.5" />
+<span>حذف</span>
 </button>
 </div>
 <h4 className="font-extrabold text-sm">{lec.title}</h4>
@@ -10525,38 +10712,82 @@ className="flex-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text
 onSubmit={async (e) => {
 e.preventDefault();
 const nextPass = newPassInput.trim();
+const confirmPass = confirmNewPassInput.trim();
 if (nextPass.length < 8 || !/[A-Za-z]/.test(nextPass) || !/[0-9]/.test(nextPass)) {
 showToast('⚠️ كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل وتحتوي على حروف وأرقام.');
+return;
+}
+if (nextPass !== confirmPass) {
+showToast('⚠️ خانة تأكيد كلمة المرور غير مطابقة لكلمة المرور الجديدة.');
 return;
 }
 if (!supabaseClient) {
 showToast('⚠️ تعذر الاتصال بـ Supabase Auth.');
 return;
 }
-const { error: updErr } = await supabaseClient.auth.updateUser({ password: nextPass });
+const { error: updErr } = await MraLoadingBus.wrap('جارٍ تحديث كلمة مرور المستر في السحابة...', () =>
+supabaseClient.auth.updateUser({ password: nextPass })
+);
 if (updErr) {
 showToast('❌ تعذر تحديث كلمة المرور: ' + sanitizeText(updErr.message || '', 100));
 return;
 }
 setNewPassInput('');
+setConfirmNewPassInput('');
 showToast('✅ تم تحديث كلمة مرور حساب المستر في Supabase Auth بنجاح!');
 }}
 className="space-y-3"
 >
-<label className="block text-xs font-bold text-emerald-400">
-اكتب كلمة المرور الجديدة لحساب المستر (8 أحرف على الأقل بحروف وأرقام) *
+<div>
+<label className="block text-xs font-bold text-emerald-400 mb-1.5">
+كلمة المرور الجديدة لحساب المستر (8 أحرف على الأقل بحروف وأرقام) *
 </label>
+<div className="relative">
 <input
-type="password"
+type={showTeacherNewPass ? 'text' : 'password'}
 dir="ltr"
 required
 maxLength={64}
-placeholder="كلمة المرور الجديدة"
+placeholder="اكتب كلمة المرور الجديدة"
 value={newPassInput}
 onChange={(e) => setNewPassInput(e.target.value)}
 className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-emerald-500 text-sm font-mono text-white"
 />
-<button type="submit" className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-extrabold text-xs cursor-pointer">
+<button
+type="button"
+onClick={() => setShowTeacherNewPass(!showTeacherNewPass)}
+title={showTeacherNewPass ? 'إخفاء' : 'إظهار'}
+className="absolute left-3.5 top-3.5 text-slate-400 hover:text-white cursor-pointer"
+>
+{showTeacherNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+</button>
+</div>
+</div>
+<div>
+<label className="block text-xs font-bold text-cyan-300 mb-1.5">
+تأكيد كلمة المرور الجديدة *
+</label>
+<input
+type={showTeacherNewPass ? 'text' : 'password'}
+dir="ltr"
+required
+maxLength={64}
+placeholder="أعد كتابة كلمة المرور الجديدة للتأكيد"
+value={confirmNewPassInput}
+onChange={(e) => setConfirmNewPassInput(e.target.value)}
+className={`w-full px-4 py-3 rounded-xl bg-slate-950 border text-sm font-mono text-white ${
+  confirmNewPassInput && confirmNewPassInput !== newPassInput
+    ? 'border-rose-500'
+    : confirmNewPassInput && confirmNewPassInput === newPassInput
+    ? 'border-emerald-400'
+    : 'border-slate-700'
+}`}
+/>
+{confirmNewPassInput && confirmNewPassInput !== newPassInput && (
+<p className="text-[11px] text-rose-400 font-bold mt-1">⚠️ كلمتا المرور غير متطابقتين</p>
+)}
+</div>
+<button type="submit" className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer">
 حفظ كلمة المرور الجديدة في السحابة
 </button>
 </form>
@@ -10915,43 +11146,6 @@ cheatingSnapshots: Array.isArray(r.cheating_snapshots) ? r.cheating_snapshots : 
 }));
 return fresh.length ? [...fresh, ...base] : base;
 });
-try {
-const CLOUD_WIPE_FLAG = 'mra_cloud_wiped_v48';
-const ENABLE_LEGACY_CLOUD_WIPE = false;
-if (ENABLE_LEGACY_CLOUD_WIPE && !window.localStorage.getItem(CLOUD_WIPE_FLAG)) {
-await supabaseClient.from('quiz_attempts').delete().neq('id', '__none__');
-await supabaseClient.from('quiz_answer_keys').delete().neq('quiz_id', '__none__');
-await supabaseClient.from('quizzes').delete().neq('id', '__none__');
-await supabaseClient.from('lectures').delete().neq('id', '__none__');
-await supabaseClient.from('comments').delete().neq('id', '__none__');
-const emptyKeys = ['mra_admin_quizzes', 'mra_quiz_results', 'mra_admin_lectures', 'mra_comments'];
-for (const sk of emptyKeys) {
-await supabaseClient.from('platform_store').upsert(
-{ store_key: sk, payload: [], updated_at: new Date().toISOString() },
-{ onConflict: 'store_key' }
-);
-}
-const { data: mRow } = await supabaseClient
-.from('platform_store')
-.select('payload')
-.eq('store_key', 'mra_months_data')
-.maybeSingle();
-const cleanedMonths = Array.isArray(mRow?.payload)
-? mRow.payload.map((m) => ({ ...m, lectures: [], quizzes: [] }))
-: INITIAL_MONTHS_DATA;
-await supabaseClient.from('platform_store').upsert(
-{ store_key: 'mra_months_data', payload: cleanedMonths, updated_at: new Date().toISOString() },
-{ onConflict: 'store_key' }
-);
-setAdminResults([]);
-setComments([]);
-setMonthsData(cleanedMonths);
-window.localStorage.removeItem('mra_admin_quizzes');
-window.localStorage.removeItem('mra_admin_lectures');
-window.localStorage.removeItem('mra_locked_quizzes');
-window.localStorage.setItem(CLOUD_WIPE_FLAG, '1');
-}
-} catch (_) {}
 const { data: profData, error: profErr } = await supabaseClient
 .from('student_profiles')
 .select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs')
