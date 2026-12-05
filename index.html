@@ -555,6 +555,40 @@ return { allowed: true, waitSec: 0 };
 }
 });
 })();
+
+const MRA_PRUNE_CLOUD_MISSING = false; // كان بيمسح محاضرات/كويزات جديدة عند الطالب لو مش ظاهرة في جدول lectures/quizzes
+const MRA_LIVE_POLL_KEYS = ['mra_months_data'];
+function mraWarnToast(msg) {
+try {
+if (typeof document === 'undefined') return;
+const old = document.getElementById('mra-sync-warn');
+if (old) old.remove();
+const d = document.createElement('div');
+d.id = 'mra-sync-warn';
+d.setAttribute('dir', 'rtl');
+d.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100000;max-width:92vw;background:#7f1d1d;color:#fff;border:1px solid #f87171;border-radius:14px;padding:10px 16px;font:700 12px/1.6 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5)';
+d.textContent = String(msg || '').slice(0, 300);
+document.body.appendChild(d);
+setTimeout(() => { try { d.remove(); } catch (_) {} }, 9000);
+} catch (_) {}
+}
+async function mraReadStoreRow(key) {
+if (!supabaseClient) return { ok: false, payload: null, error: 'no-client' };
+try {
+const { data, error } = await supabaseClient
+.from('platform_store')
+.select('payload')
+.eq('store_key', key)
+.maybeSingle();
+if (!error && data && data.payload !== undefined && data.payload !== null) return { ok: true, payload: data.payload };
+if (error) console.warn('[MRA] platform_store read failed:', key, error.message);
+} catch (e) {}
+try {
+const { data, error } = await supabaseClient.rpc('get_platform_store_rpc', { p_key: key });
+if (!error && data !== null && data !== undefined) return { ok: true, payload: data };
+} catch (_) {}
+return { ok: false, payload: null };
+}
 function useSecurePersistentState(key, initialValue) {
 const resolveDefault = () => (typeof initialValue === 'function' ? initialValue() : initialValue);
 const isRemoteApplyingRef = useRef(false);
@@ -594,13 +628,9 @@ if (TEACHER_ONLY_STORE_KEYS.includes(key)) {
 const { data: hydSess } = await supabaseClient.auth.getSession();
 if (getVerifiedRole(hydSess?.session?.user) !== 'teacher') return;
 }
-const { data, error } = await supabaseClient
-.from('platform_store')
-.select('payload')
-.eq('store_key', key)
-.maybeSingle();
-if (!error && data && data.payload !== undefined && data.payload !== null && isMounted) {
-let cleanIncoming = data.payload;
+const stRes0 = await mraReadStoreRow(key);
+if (stRes0.ok && isMounted) {
+let cleanIncoming = stRes0.payload;
 const expectedDefault = resolveDefault();
 if (Array.isArray(expectedDefault) && !Array.isArray(cleanIncoming)) cleanIncoming = expectedDefault;
 if (expectedDefault && typeof expectedDefault === 'object' && !Array.isArray(expectedDefault) && (!cleanIncoming || typeof cleanIncoming !== 'object' || Array.isArray(cleanIncoming))) cleanIncoming = expectedDefault;
@@ -708,6 +738,76 @@ active = false;
 try { subscription?.unsubscribe?.(); } catch (_) {}
 };
 }, [key]);
+const stateRefLive = useRef(state);
+useEffect(() => { stateRefLive.current = state; });
+const lastStampRef = useRef('');
+useEffect(() => {
+if (!supabaseClient || DEVICE_LOCAL_ONLY_KEYS.includes(key)) return;
+if (!MRA_LIVE_POLL_KEYS.includes(key)) return;
+let active = true;
+let busy = false;
+const pull = async () => {
+if (!active || busy) return;
+busy = true;
+try {
+const { data: ss } = await supabaseClient.auth.getSession();
+const user = ss?.session?.user || null;
+if (!user) return;
+if (getVerifiedRole(user) === 'teacher') return;
+let stamp = '';
+try {
+const { data: u } = await supabaseClient.from('platform_store').select('updated_at').eq('store_key', key).maybeSingle();
+stamp = (u && u.updated_at) || '';
+} catch (_) {}
+if (stamp && stamp === lastStampRef.current) return;
+const res = await mraReadStoreRow(key);
+if (!res.ok || !active) return;
+let incoming = res.payload;
+const expectedDefault = resolveDefault();
+if (Array.isArray(expectedDefault) && !Array.isArray(incoming)) return;
+if (key === 'mra_months_data' && Array.isArray(incoming)) {
+incoming = incoming.map((m) => ({
+...(m && typeof m === 'object' ? m : {}),
+quizzes: Array.isArray(m?.quizzes) ? m.quizzes.map((qz) => ({
+...qz,
+questions: Array.isArray(qz?.questions) ? qz.questions.map(({ correctIndex, answerHash, ...cleanQ }) => cleanQ) : []
+})) : []
+}));
+}
+if (stamp) lastStampRef.current = stamp;
+let same = false;
+try { same = JSON.stringify(incoming) === JSON.stringify(stateRefLive.current); } catch (_) {}
+if (same) return;
+isRemoteApplyingRef.current = true;
+setState(incoming);
+hasHydratedCloudRef.current = true;
+} catch (_) {
+} finally {
+busy = false;
+}
+};
+pull();
+const timer = setInterval(pull, 30000);
+const onVis = () => { if (typeof document === 'undefined' || document.visibilityState === 'visible') pull(); };
+document.addEventListener('visibilitychange', onVis);
+window.addEventListener('focus', onVis);
+let authSub = null;
+try {
+authSub = supabaseClient.auth.onAuthStateChange((event) => {
+if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
+lastStampRef.current = '';
+setTimeout(pull, 400);
+}
+});
+} catch (_) {}
+return () => {
+active = false;
+clearInterval(timer);
+document.removeEventListener('visibilitychange', onVis);
+window.removeEventListener('focus', onVis);
+try { authSub?.data?.subscription?.unsubscribe?.(); } catch (_) {}
+};
+}, [key]);
 useEffect(() => {
 let cancelled = false;
 (async () => {
@@ -748,8 +848,8 @@ const { data: sessData } = await supabaseClient.auth.getSession();
 const uid = sessData?.session?.user?.id || null;
 if (DEVICE_LOCAL_ONLY_KEYS.includes(key)) return;
 const isVerifiedTeacher = getVerifiedRole(sessData?.session?.user) === 'teacher';
-const alwaysSyncStoreKeys = ['mra_platform_notifications', 'mra_support_tickets'];
-const studentDirectStoreKeys = ['mra_support_tickets', 'mra_platform_notifications'];
+const alwaysSyncStoreKeys = ['mra_support_tickets'];
+const studentDirectStoreKeys = ['mra_support_tickets'];
 if (!isVerifiedTeacher && !alwaysSyncStoreKeys.includes(key) && !(uid && studentDirectStoreKeys.includes(key))) {
 return;
 }
@@ -770,12 +870,29 @@ questions: Array.isArray(qz.questions)
 : []
 }));
 }
-await supabaseClient
+if (!isVerifiedTeacher && key === 'mra_support_tickets' && Array.isArray(state)) {
+const curTk = await mraReadStoreRow(key);
+const serverTk = Array.isArray(curTk.payload) ? curTk.payload : [];
+const byCodeTk = new Map(serverTk.map((t) => [String(t && t.studentCode), t]));
+state.forEach((t) => {
+if (!t || !t.studentCode) return;
+const oldT = byCodeTk.get(String(t.studentCode));
+if (!oldT || JSON.stringify(oldT.messages || []) !== JSON.stringify(t.messages || [])) byCodeTk.set(String(t.studentCode), t);
+});
+safePayload = Array.from(byCodeTk.values()).slice(0, 60);
+}
+const { error: upErr } = await supabaseClient
 .from('platform_store')
 .upsert(
 { store_key: key, payload: safePayload, updated_at: new Date().toISOString() },
 { onConflict: 'store_key' }
 );
+if (upErr) {
+console.warn('[MRA] platform_store write failed:', key, upErr.message);
+if (isVerifiedTeacher && !['mra_support_tickets', 'mra_certificates'].includes(key)) {
+mraWarnToast('⚠️ فشل حفظ (' + key + ') على السيرفر: ' + (upErr.message || upErr.code || '') + ' — شغّل ملف mra_fix_delivery.sql في Supabase SQL Editor.');
+}
+}
 } catch (e) {}
 }, 250);
 return () => {
@@ -1287,12 +1404,12 @@ teacher_note: subObj.teacherNote || null
 );
 }
 async function syncCommentToRelational(cmtObj) {
-if (!supabaseClient || !cmtObj) return;
+if (!supabaseClient || !cmtObj) return { ok: false, error: 'no-client' };
 const { data: sess } = await supabaseClient.auth.getSession();
 const uid = sess?.session?.user?.id || null;
 const createdAtIso = cmtObj.createdAtIso || new Date().toISOString();
 const expiresAtIso = cmtObj.expiresAt || new Date(Date.parse(createdAtIso) + COMMENT_TTL_MS).toISOString();
-await syncRowToRelationalTable(
+const cmtRes = await syncRowToRelationalTable(
 'comments',
 {
 id: cmtObj.id,
@@ -1307,7 +1424,24 @@ expires_at: expiresAtIso
 },
 'id'
 );
+if (!cmtRes.ok) {
+try {
+const { error: cRpcErr } = await supabaseClient.rpc('post_student_comment_rpc', {
+p_id: String(cmtObj.id),
+p_division: cmtObj.divisionId || 'div-1',
+p_lecture_title: cmtObj.lectureTitle || '',
+p_body: cmtObj.text || '',
+p_student_name: cmtObj.studentName || '',
+p_student_code: cmtObj.studentCode || '',
+p_expires: expiresAtIso
+});
+if (!cRpcErr) return { ok: true, error: null };
+return { ok: false, error: (cmtRes.error || '') + ' | rpc: ' + cRpcErr.message };
+} catch (_) {}
 }
+return cmtRes;
+}
+
 async function syncPlatformNotificationToCloud(notifObj) {
 if (!supabaseClient || !notifObj) return { ok: false, error: 'no-client' };
 const createdAtIso = notifObj.createdAtIso || new Date().toISOString();
@@ -1325,6 +1459,20 @@ expires_at: expiresAtIso
 },
 'id'
 );
+if (!res.ok) {
+try {
+const { error: nRpcErr } = await supabaseClient.rpc('send_platform_notification_rpc', {
+p_id: String(notifObj.id),
+p_audience: notifObj.audience || 'students',
+p_division: notifObj.divisionId || 'all',
+p_title: notifObj.title || 'إشعار من المستر',
+p_message: notifObj.message || '',
+p_expires: expiresAtIso
+});
+if (!nRpcErr) { res.ok = true; res.error = null; }
+else res.error = (res.error || '') + ' | rpc: ' + nRpcErr.message;
+} catch (_) {}
+}
 try {
 const { data: existingStore } = await supabaseClient
 .from('platform_store')
@@ -2286,6 +2434,7 @@ useEffect(() => {
 if (!supabaseClient) return;
 let active = true;
 let pollTimer = null;
+let visHandler = null;
 (async () => {
 try {
 try { await supabaseClient.rpc('cleanup_expired_platform_items_rpc'); } catch (_) {}
@@ -2312,11 +2461,8 @@ timeLabel: n.created_at ? new Date(n.created_at).toLocaleString('ar-EG') : 'ال
 }
 } catch (_) {}
 try {
-const { data: stRow } = await supabaseClient
-.from('platform_store')
-.select('payload')
-.eq('store_key', 'mra_platform_notifications')
-.maybeSingle();
+const stRowRes = await mraReadStoreRow('mra_platform_notifications');
+const stRow = { payload: stRowRes.payload };
 if (Array.isArray(stRow?.payload)) {
 const byId = new Map(collected.map((x) => [String(x.id), x]));
 stRow.payload.forEach((pItem) => {
@@ -2346,7 +2492,10 @@ return tb - ta;
 if (active) setNotifications(validOnly);
 };
 await pullLatestNotifications();
-pollTimer = setInterval(pullLatestNotifications, 6000);
+pollTimer = setInterval(pullLatestNotifications, 20000);
+visHandler = () => { if (document.visibilityState === 'visible') pullLatestNotifications(); };
+document.addEventListener('visibilitychange', visHandler);
+window.addEventListener('focus', visHandler);
 } catch (_) {}
 })();
 let ch = null;
@@ -2385,6 +2534,10 @@ ch = null;
 return () => {
 active = false;
 if (pollTimer) clearInterval(pollTimer);
+if (visHandler) {
+document.removeEventListener('visibilitychange', visHandler);
+window.removeEventListener('focus', visHandler);
+}
 if (ch && typeof supabaseClient.removeChannel === 'function') {
 try { supabaseClient.removeChannel(ch); } catch (_) {}
 }
@@ -4475,7 +4628,7 @@ const studentMonths = student ? monthsData.filter((m) => m.divisionId === studen
 useEffect(() => {
 if (!supabaseClient || !student?.divisionId) return;
 let active = true;
-(async () => {
+const loadStudentComments = async () => {
 try {
 try { await supabaseClient.rpc('cleanup_expired_platform_items_rpc'); } catch (_) {}
 const nowIso = new Date().toISOString();
@@ -4489,7 +4642,8 @@ const { data: cmtRows, error: cmtErr } = await supabaseClient
 if (!cmtErr && Array.isArray(cmtRows) && active && typeof setComments === 'function') {
 let storeRepliesMap = new Map();
 try {
-const { data: stCmt } = await supabaseClient.from('platform_store').select('payload').eq('store_key', 'mra_comments').maybeSingle();
+const stCmtRes = await mraReadStoreRow('mra_comments');
+const stCmt = { payload: stCmtRes.payload };
 if (Array.isArray(stCmt?.payload)) {
 stCmt.payload.forEach((sc) => {
 if (sc && sc.id && Array.isArray(sc.replies) && sc.replies.length > 0) {
@@ -4513,7 +4667,7 @@ text: r.body || old.text || '',
 time: r.created_at ? new Date(r.created_at).toLocaleString('ar-EG') : (old.time || 'الآن'),
 createdAtIso: r.created_at || old.createdAtIso,
 expiresAt: r.expires_at || old.expiresAt,
-replies: Array.isArray(old.replies) && old.replies.length > 0 ? old.replies : (storeRepliesMap.get(String(r.id)) || [])
+replies: (() => { const sr = storeRepliesMap.get(String(r.id)) || []; const orp = Array.isArray(old.replies) ? old.replies : []; return sr.length >= orp.length ? sr : orp; })()
 };
 });
 const otherDivs = prevArr.filter((x) => x && x.divisionId !== student.divisionId);
@@ -4521,8 +4675,18 @@ return [...mapped, ...otherDivs];
 });
 }
 } catch (_) {}
-})();
-return () => { active = false; };
+};
+loadStudentComments();
+const stCmtTimer = setInterval(loadStudentComments, 30000);
+const stCmtVis = () => { if (document.visibilityState === 'visible') loadStudentComments(); };
+document.addEventListener('visibilitychange', stCmtVis);
+window.addEventListener('focus', stCmtVis);
+return () => {
+active = false;
+clearInterval(stCmtTimer);
+document.removeEventListener('visibilitychange', stCmtVis);
+window.removeEventListener('focus', stCmtVis);
+};
 }, [student?.divisionId]);
 
 useEffect(() => {
@@ -4535,7 +4699,7 @@ supabaseClient.from('lectures').select('id').eq('division_id', student.divisionI
 supabaseClient.from('quizzes').select('id').eq('division_id', student.divisionId)
 ]);
 if (!active) return;
-if (!lecErr && Array.isArray(cloudLecs) && cloudLecs.length > 0) {
+if (MRA_PRUNE_CLOUD_MISSING && !lecErr && Array.isArray(cloudLecs) && cloudLecs.length > 0) {
 const validLecIds = new Set(cloudLecs.map((x) => String(x.id)));
 setMonthsData((prev) =>
 (prev || []).map((m) =>
@@ -4545,7 +4709,7 @@ m.divisionId === student.divisionId
 )
 );
 }
-if (!qzErr && Array.isArray(cloudQzs) && cloudQzs.length > 0) {
+if (MRA_PRUNE_CLOUD_MISSING && !qzErr && Array.isArray(cloudQzs) && cloudQzs.length > 0) {
 const validQzIds = new Set(cloudQzs.map((x) => String(x.id)));
 setMonthsData((prev) =>
 (prev || []).map((m) =>
@@ -5443,7 +5607,9 @@ expiresAt: expiresAtIso,
 replies: []
 };
 setComments((prev) => [newCmt, ...prev]);
-syncCommentToRelational(newCmt).catch(() => {});
+syncCommentToRelational(newCmt).then((r) => {
+if (r && r.ok === false) notify('⚠️ تعليقك ظهر عندك لكن لم يصل للمستر (' + sanitizeText(r.error || 'خطأ غير معروف', 120) + ') — أبلغ المستر.');
+}).catch(() => {});
 setNewCommentText('');
 notify('تم نشر تعليقك بنجاح وسيظهر للمستر للرد عليه.');
 };
@@ -8097,7 +8263,23 @@ homeworkName: finalHwLabel,
 homeworkUrl: hwUrl
 };
 setLectures((prev) => [newLec, ...prev]);
-syncRowToRelationalTable('lectures', {
+(async () => {
+if (supabaseClient) {
+try {
+await supabaseClient.from('months').upsert(
+{
+id: activeMonth.id,
+division_id: activeMonth.divisionId || selectedDivisionId,
+name: activeMonth.name || 'شهر',
+is_unlocked: Boolean(activeMonth.isUnlocked),
+unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
+cover_image: activeMonth.coverImage || ''
+},
+{ onConflict: 'id', ignoreDuplicates: true }
+);
+} catch (_) {}
+}
+const lecRes = await syncRowToRelationalTable('lectures', {
 id: newLec.id,
 division_id: newLec.divisionId,
 month_id: newLec.monthId,
@@ -8110,7 +8292,11 @@ doc_url: newLec.docUrl || '',
 doc_preview: `محتوى مرفوع من المستر: ${newLec.title}`,
 homework_title: newLec.homeworkName || '',
 homework_url: newLec.homeworkUrl || ''
-}, 'id').catch(() => {});
+}, 'id');
+if (lecRes && lecRes.ok === false) {
+showToast('⚠️ المحاضرة ظهرت عندك لكن فشل حفظها في السيرفر: ' + (lecRes.error || 'خطأ غير معروف'));
+}
+})();
 if (setMonthsData) {
 setMonthsData((prev) =>
 prev.map((m) => {
@@ -8498,7 +8684,7 @@ const [deletingHwRoomId, setDeletingHwRoomId] = useState(null);
 useEffect(() => {
 if (!isTeacherLoggedIn || !supabaseClient || !selectedDivisionId) return;
 let active = true;
-(async () => {
+const loadTeacherComments = async () => {
 try {
 try { await supabaseClient.rpc('cleanup_expired_platform_items_rpc'); } catch (_) {}
 const nowIso = new Date().toISOString();
@@ -8510,6 +8696,11 @@ const { data: cmtRows, error: cmtErr } = await supabaseClient
 .order('created_at', { ascending: false })
 .limit(200);
 if (!cmtErr && Array.isArray(cmtRows) && active && typeof setComments === 'function') {
+let tStoreReplies = new Map();
+try {
+const tStRes = await mraReadStoreRow('mra_comments');
+if (Array.isArray(tStRes.payload)) tStRes.payload.forEach((sc) => { if (sc && sc.id && Array.isArray(sc.replies) && sc.replies.length > 0) tStoreReplies.set(String(sc.id), sc.replies); });
+} catch (_) {}
 setComments((prev) => {
 const prevArr = Array.isArray(prev) ? prev : [];
 const prevById = new Map(prevArr.map((x) => [String(x.id), x]));
@@ -8525,7 +8716,7 @@ text: r.body || old.text || '',
 time: r.created_at ? new Date(r.created_at).toLocaleString('ar-EG') : (old.time || 'الآن'),
 createdAtIso: r.created_at || old.createdAtIso,
 expiresAt: r.expires_at || old.expiresAt,
-replies: Array.isArray(old.replies) ? old.replies : []
+replies: (() => { const sr = tStoreReplies.get(String(r.id)) || []; const orp = Array.isArray(old.replies) ? old.replies : []; return sr.length >= orp.length ? sr : orp; })()
 };
 });
 const otherDivs = prevArr.filter((x) => x && x.divisionId !== selectedDivisionId);
@@ -8533,8 +8724,18 @@ return [...mapped, ...otherDivs];
 });
 }
 } catch (_) {}
-})();
-return () => { active = false; };
+};
+loadTeacherComments();
+const tCmtTimer = setInterval(loadTeacherComments, 20000);
+const tCmtVis = () => { if (document.visibilityState === 'visible') loadTeacherComments(); };
+document.addEventListener('visibilitychange', tCmtVis);
+window.addEventListener('focus', tCmtVis);
+return () => {
+active = false;
+clearInterval(tCmtTimer);
+document.removeEventListener('visibilitychange', tCmtVis);
+window.removeEventListener('focus', tCmtVis);
+};
 }, [isTeacherLoggedIn, selectedDivisionId]);
 useEffect(() => {
 if (!isTeacherLoggedIn || !supabaseClient) return;
