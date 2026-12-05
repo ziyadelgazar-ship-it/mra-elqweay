@@ -3708,26 +3708,31 @@ setSettingsTab('main');
 setSettingsOpen(false);
 };
 
-const toggleFullscreen = async () => {
+const toggleFullscreen = () => {
 revealControls();
-const target = wrapRef.current || vidRef.current;
-if (!target) return;
-try {
+const target = wrapRef.current;
 const currentFs = document.fullscreenElement || document.webkitFullscreenElement;
-if (!currentFs) {
-if (target.requestFullscreen) await target.requestFullscreen();
-else if (target.webkitRequestFullscreen) target.webkitRequestFullscreen();
+const nextFs = !(isFullscreen || Boolean(currentFs));
+setIsFullscreen(nextFs);
+if (nextFs) {
+if (target && target.requestFullscreen) {
+target.requestFullscreen().catch(() => {});
+} else if (target && target.webkitRequestFullscreen) {
+try { target.webkitRequestFullscreen(); } catch (_) {}
+}
 if (screen.orientation && typeof screen.orientation.lock === 'function') {
 screen.orientation.lock('landscape').catch(() => {});
 }
 } else {
-if (document.exitFullscreen) await document.exitFullscreen();
-else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+if (document.fullscreenElement && document.exitFullscreen) {
+document.exitFullscreen().catch(() => {});
+} else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+try { document.webkitExitFullscreen(); } catch (_) {}
+}
 if (screen.orientation && typeof screen.orientation.unlock === 'function') {
 try { screen.orientation.unlock(); } catch (_) {}
 }
 }
-} catch (_) {}
 };
 
 return (
@@ -3736,8 +3741,9 @@ ref={wrapRef}
 dir="ltr"
 onPointerDown={revealControls}
 onDragStart={(e) => e.preventDefault()}
+style={isFullscreen ? { position: 'fixed', inset: 0, width: '100vw', height: '100vh', zIndex: 99999, backgroundColor: '#000' } : undefined}
 className={`relative w-full h-full bg-black overflow-hidden select-none ${
-isFullscreen ? 'fixed inset-0 z-[9999] rounded-none' : 'rounded-xl'
+isFullscreen ? 'rounded-none' : 'rounded-xl'
 }`}
 >
 <video
@@ -3977,7 +3983,6 @@ const qualities = [
 { id: 'medium', label: '360p' }
 ];
 const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
-const isWeb = typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol);
 
 const scheduleAutoHide = (delayMs = 4000) => {
 if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
@@ -4042,7 +4047,7 @@ const cmd = (func, args = []) => {
 try {
 frameRef.current?.contentWindow?.postMessage(
 JSON.stringify({ event: 'command', func, args }),
-'https://www.youtube-nocookie.com'
+'*'
 );
 } catch (_) {}
 };
@@ -4050,7 +4055,7 @@ JSON.stringify({ event: 'command', func, args }),
 useEffect(() => {
 if (isFileProtocol) return undefined;
 const onMsg = (e) => {
-if (e.origin !== 'https://www.youtube-nocookie.com') return;
+if (!/^https:\/\/(www\.)?youtube(-nocookie)?\.com$/i.test(String(e.origin || ''))) return;
 if (e.source !== frameRef.current?.contentWindow) return;
 let d = e.data;
 try { if (typeof d === 'string') d = JSON.parse(d); } catch (_) { return; }
@@ -4079,7 +4084,7 @@ const id = setInterval(() => {
 try {
 frameRef.current?.contentWindow?.postMessage(
 JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
-'https://www.youtube-nocookie.com'
+'*'
 );
 } catch (_) {}
 }, 700);
@@ -4124,26 +4129,31 @@ setSettingsTab('main');
 setSettingsOpen(false);
 };
 
-const toggleFull = async () => {
+const toggleFull = () => {
 revealControls();
 const el = wrapRef.current;
-if (!el) return;
-try {
 const currentFs = document.fullscreenElement || document.webkitFullscreenElement;
-if (!currentFs) {
-if (el.requestFullscreen) await el.requestFullscreen();
-else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+const nextFs = !(isFullscreen || Boolean(currentFs));
+setIsFullscreen(nextFs);
+if (nextFs) {
+if (el && el.requestFullscreen) {
+el.requestFullscreen().catch(() => {});
+} else if (el && el.webkitRequestFullscreen) {
+try { el.webkitRequestFullscreen(); } catch (_) {}
+}
 if (screen.orientation && typeof screen.orientation.lock === 'function') {
 screen.orientation.lock('landscape').catch(() => {});
 }
 } else {
-if (document.exitFullscreen) await document.exitFullscreen();
-else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+if (document.fullscreenElement && document.exitFullscreen) {
+document.exitFullscreen().catch(() => {});
+} else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+try { document.webkitExitFullscreen(); } catch (_) {}
+}
 if (screen.orientation && typeof screen.orientation.unlock === 'function') {
 try { screen.orientation.unlock(); } catch (_) {}
 }
 }
-} catch (_) {}
 };
 
 if (isFileProtocol) {
@@ -4160,8 +4170,7 @@ return (
 
 const src =
 `https://www.youtube-nocookie.com/embed/${videoId}?enablejsapi=1&controls=0&disablekb=1&fs=0&rel=0` +
-`&modestbranding=1&iv_load_policy=3&playsinline=1&autoplay=1&cc_load_policy=0&vq=${quality}` +
-(isWeb ? `&origin=${encodeURIComponent(window.location.origin)}` : '');
+`&modestbranding=1&iv_load_policy=3&playsinline=1&autoplay=1&cc_load_policy=0&vq=${quality}`;
 
 const currentQualityLabel = qualities.find((q) => q.id === quality)?.label || '720p HD';
 
@@ -4170,8 +4179,9 @@ return (
 ref={wrapRef}
 dir="ltr"
 onPointerDown={revealControls}
+style={isFullscreen ? { position: 'fixed', inset: 0, width: '100vw', height: '100vh', zIndex: 99999, backgroundColor: '#000' } : undefined}
 className={`relative w-full h-full bg-black overflow-hidden select-none ${
-isFullscreen ? 'fixed inset-0 z-[9999] rounded-none' : 'rounded-xl'
+isFullscreen ? 'rounded-none' : 'rounded-xl'
 }`}
 >
 <iframe
@@ -4179,9 +4189,8 @@ ref={frameRef}
 src={src}
 title={title || 'lecture'}
 referrerPolicy="strict-origin-when-cross-origin"
-sandbox="allow-scripts allow-same-origin allow-presentation"
-allow="autoplay; encrypted-media"
-onLoad={() => setReady(false)}
+allow="autoplay; encrypted-media; fullscreen"
+onLoad={() => setReady(true)}
 className="absolute inset-0 w-full h-full border-0 pointer-events-none"
 />
 
