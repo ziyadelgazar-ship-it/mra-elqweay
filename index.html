@@ -2034,7 +2034,7 @@ const el = document.createElement('div');
 el.className = 'mra-wm';
 el.style.cssText =
 'position:absolute;white-space:nowrap;max-width:96%;overflow:hidden;direction:ltr;pointer-events:none;' +
-"font:700 11px/1.3 'Cairo',ui-monospace,monospace;color:rgba(255,255,255,.34);" +
+"font:700 11px/1.3 'Cairo',ui-monospace,monospace;color:rgba(255,255,255,.16);" +
 'text-shadow:0 0 3px rgba(0,0,0,.75),0 0 1px rgba(0,0,0,.9);transform:rotate(-14deg);' +
 'transition:top 1.2s ease-in-out,left 1.2s ease-in-out;-webkit-user-select:none;user-select:none;';
 root.appendChild(el);
@@ -3593,7 +3593,8 @@ function CustomSecuredVideoPlayer({ src, title, onProgress }) {
 const vidRef = useRef(null);
 const wrapRef = useRef(null);
 const hideTimerRef = useRef(null);
-const [playing, setPlaying] = useState(true);
+const [playing, setPlaying] = useState(false);
+const [muted, setMuted] = useState(false);
 const [currentTime, setCurrentTime] = useState(0);
 const [duration, setDuration] = useState(0);
 const [playbackRate, setPlaybackRate] = useState(1);
@@ -3602,7 +3603,7 @@ const [settingsTab, setSettingsTab] = useState('main');
 const [controlsVisible, setControlsVisible] = useState(true);
 const [isFullscreen, setIsFullscreen] = useState(false);
 const [loadFailed, setLoadFailed] = useState(false);
-const [buffering, setBuffering] = useState(true);
+const [buffering, setBuffering] = useState(false);
 
 const scheduleAutoHide = (delayMs = 4000) => {
 if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
@@ -3635,7 +3636,7 @@ setControlsVisible(false);
 
 useEffect(() => {
 setLoadFailed(false);
-setBuffering(true);
+setBuffering(false);
 scheduleAutoHide(4000);
 return () => {
 if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
@@ -3700,6 +3701,14 @@ setCurrentTime(val);
 }
 };
 
+const toggleMute = () => {
+revealControls();
+const el = vidRef.current;
+const nextMuted = !muted;
+setMuted(nextMuted);
+if (el) el.muted = nextMuted;
+};
+
 const selectRate = (nextRate) => {
 revealControls();
 setPlaybackRate(nextRate);
@@ -3749,7 +3758,6 @@ isFullscreen ? 'rounded-none' : 'rounded-xl'
 <video
 ref={vidRef}
 src={src}
-autoPlay
 preload="auto"
 playsInline
 disableRemotePlayback
@@ -3757,17 +3765,10 @@ onContextMenu={(e) => e.preventDefault()}
 onError={() => { setLoadFailed(true); setBuffering(false); }}
 onWaiting={() => setBuffering(true)}
 onCanPlay={() => setBuffering(false)}
-onPlaying={() => setBuffering(false)}
-onLoadedData={() => {
-const el = vidRef.current;
-if (el && el.paused) {
-el.play().catch(() => setPlaying(false));
-}
-}}
+onPlaying={() => { setBuffering(false); setPlaying(true); }}
 controlsList="nodownload noplaybackrate"
 disablePictureInPicture
 onClick={handleScreenTap}
-onPlay={() => setPlaying(true)}
 onPause={() => setPlaying(false)}
 onTimeUpdate={() => {
 const cur = vidRef.current?.currentTime || 0;
@@ -3782,6 +3783,21 @@ className="w-full h-full object-contain bg-black cursor-pointer"
 {buffering && !loadFailed && (
 <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-xs font-bold text-cyan-200">
 جاري تحميل الفيديو...
+</div>
+)}
+
+{!playing && !loadFailed && (
+<div
+onClick={togglePlay}
+className="absolute inset-0 z-20 bg-black/35 flex items-center justify-center cursor-pointer"
+>
+<button
+type="button"
+aria-label="Play"
+className="w-16 h-16 rounded-full bg-black/75 hover:bg-black/90 text-white flex items-center justify-center shadow-2xl border border-white/20 cursor-pointer"
+>
+<Play className="w-8 h-8 fill-white text-white ml-0.5" />
+</button>
 </div>
 )}
 
@@ -3805,65 +3821,27 @@ className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black
 </div>
 )}
 
+{/* علامة مائية شبه شفافة */}
 <div
 aria-hidden="true"
-className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3 opacity-20"
+style={{ opacity: 0.14 }}
+className="pointer-events-none absolute inset-0 z-[25] flex items-center justify-center text-[11px] font-mono text-white -rotate-12"
 >
-<span className="flex items-center justify-center text-[10px] font-mono text-cyan-200 -rotate-12 select-none">
-{title || 'Mr.A Elqweay'}
-</span>
-<span className="flex items-center justify-center text-[10px] font-mono text-emerald-200 -rotate-12 select-none">
-PROTECTED STREAM
-</span>
-<span className="flex items-center justify-center text-[10px] font-mono text-cyan-200 -rotate-12 select-none">
-NO DOWNLOAD
-</span>
-<span />
-<span className="flex items-center justify-center text-[11px] font-mono text-white/80 -rotate-12 select-none">
-MR.A ELQWEAY SHIELD
-</span>
-<span />
-<span className="flex items-center justify-center text-[10px] font-mono text-emerald-200 -rotate-12 select-none">
-WATERMARKED
-</span>
-<span />
-<span className="flex items-center justify-center text-[10px] font-mono text-cyan-200 -rotate-12 select-none">
-PROTECTED
-</span>
+{title || 'Mr.A Elqweay'} • MR.A ELQWEAY
 </div>
 
-{/* الترس العلوي وقائمة السرعة */}
-<div
-className={`absolute top-3 right-3 z-40 transition-opacity duration-300 ${
-controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-}`}
->
-<button
-type="button"
-onClick={(e) => {
-e.stopPropagation();
-revealControls();
-setSettingsOpen((prev) => !prev);
-setSettingsTab('main');
-}}
-aria-label="إعدادات الفيديو"
-className="px-3 py-1.5 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-slate-700 text-white font-bold flex items-center gap-1.5 text-xs shadow-lg cursor-pointer"
->
-<Settings className="w-4 h-4 text-cyan-300" />
-<span>إعدادات</span>
-</button>
-
-{settingsOpen && (
+{/* قائمة الإعدادات (السرعة) */}
+{settingsOpen && controlsVisible && (
 <div
 dir="rtl"
 onClick={(e) => e.stopPropagation()}
-className="mt-2 w-56 rounded-2xl bg-slate-950/95 border border-slate-700 text-white shadow-2xl p-2 text-xs space-y-1"
+className="absolute bottom-14 right-3 z-50 w-52 rounded-2xl bg-black/95 border border-white/15 text-white shadow-2xl p-2 text-xs space-y-1"
 >
 {settingsTab === 'main' && (
 <button
 type="button"
 onClick={() => setSettingsTab('speed')}
-className="w-full px-3 py-2 rounded-xl hover:bg-slate-800 flex items-center justify-between font-bold cursor-pointer"
+className="w-full px-3 py-2 rounded-xl hover:bg-white/10 flex items-center justify-between font-bold cursor-pointer"
 >
 <span>سرعة التشغيل</span>
 <span className="text-cyan-300 font-mono">{playbackRate}x</span>
@@ -3874,9 +3852,9 @@ className="w-full px-3 py-2 rounded-xl hover:bg-slate-800 flex items-center just
 <button
 type="button"
 onClick={() => setSettingsTab('main')}
-className="w-full px-3 py-1.5 rounded-xl bg-slate-900 text-cyan-300 font-extrabold text-right cursor-pointer"
+className="w-full px-3 py-1.5 rounded-xl bg-white/10 text-cyan-300 font-extrabold text-right cursor-pointer"
 >
-← رجوع للإعدادات
+← رجوع
 </button>
 {rates.map((r) => (
 <button
@@ -3884,7 +3862,7 @@ key={r}
 type="button"
 onClick={() => selectRate(r)}
 className={`w-full px-3 py-2 rounded-xl text-right font-mono font-bold cursor-pointer ${
-playbackRate === r ? 'bg-emerald-500/20 text-emerald-300' : 'hover:bg-slate-800'
+playbackRate === r ? 'bg-rose-600/30 text-rose-200' : 'hover:bg-white/10'
 }`}
 >
 {r === 1 ? 'عادي (1x)' : `${r}x`}
@@ -3894,42 +3872,11 @@ playbackRate === r ? 'bg-emerald-500/20 text-emerald-300' : 'hover:bg-slate-800'
 )}
 </div>
 )}
-</div>
 
-{/* أزرار منتصف الشاشة: -10s ، تشغيل/إيقاف ، +10s */}
+{/* الشريط السفلي الموحد بنمط المشغل الكلاسيكي */}
 <div
-className={`absolute inset-x-0 top-1/2 -translate-y-1/2 z-40 flex items-center justify-center gap-6 transition-opacity duration-300 ${
-controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-}`}
->
-<button
-type="button"
-onClick={(e) => { e.stopPropagation(); seekBy(-10); }}
-className="px-3.5 py-2.5 rounded-full bg-slate-950/85 hover:bg-slate-900 border border-slate-700 text-white font-mono font-black text-xs shadow-lg cursor-pointer"
->
--10s
-</button>
-
-<button
-type="button"
-onClick={(e) => { e.stopPropagation(); togglePlay(); }}
-className="px-5 py-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-xl cursor-pointer"
->
-{playing ? 'إيقاف' : 'تشغيل'}
-</button>
-
-<button
-type="button"
-onClick={(e) => { e.stopPropagation(); seekBy(10); }}
-className="px-3.5 py-2.5 rounded-full bg-slate-950/85 hover:bg-slate-900 border border-slate-700 text-white font-mono font-black text-xs shadow-lg cursor-pointer"
->
-+10s
-</button>
-</div>
-
-{/* الشريط السفلي البسيط: شريط التقدم + الوقت + تكبير الشاشة */}
-<div
-className={`absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-3 pb-2.5 pt-6 space-y-1.5 text-white text-xs transition-opacity duration-300 ${
+onClick={(e) => e.stopPropagation()}
+className={`absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 pb-2.5 pt-5 space-y-2 text-white text-xs transition-opacity duration-300 ${
 controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
 }`}
 >
@@ -3941,31 +3888,80 @@ step={0.5}
 value={currentTime}
 onChange={handleSeekChange}
 aria-label="Seek lecture"
-className="w-full h-1.5 accent-emerald-400 cursor-pointer"
+className="w-full h-1.5 accent-rose-600 cursor-pointer"
 />
 <div className="flex items-center justify-between gap-2">
-<span className="font-mono text-[11px] text-cyan-300">
-{fmtTime(currentTime)} / {fmtTime(duration)}
-</span>
+<div className="flex items-center gap-2">
 <button
 type="button"
-onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
-className="px-3 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-white font-bold text-xs cursor-pointer"
+onClick={togglePlay}
+aria-label={playing ? 'Pause' : 'Play'}
+className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+>
+{playing ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white" />}
+</button>
+<button
+type="button"
+onClick={() => seekBy(-10)}
+className="px-2 py-1 rounded-lg hover:bg-white/10 font-mono font-bold text-[11px] text-white/90 cursor-pointer"
+>
+-10s
+</button>
+<button
+type="button"
+onClick={() => seekBy(10)}
+className="px-2 py-1 rounded-lg hover:bg-white/10 font-mono font-bold text-[11px] text-white/90 cursor-pointer"
+>
++10s
+</button>
+<span className="px-1 font-mono text-[11px] text-white/85">
+{fmtTime(currentTime)} / {fmtTime(duration)}
+</span>
+</div>
+<div className="flex items-center gap-1.5">
+<button
+type="button"
+onClick={toggleMute}
+aria-label={muted ? 'Unmute' : 'Mute'}
+className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+>
+<Volume2 className={`w-4 h-4 ${muted ? 'opacity-45' : 'opacity-100'}`} />
+</button>
+<button
+type="button"
+onClick={() => {
+revealControls();
+setSettingsOpen((prev) => !prev);
+setSettingsTab('main');
+}}
+aria-label="Settings"
+className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+>
+<Settings className="w-4 h-4" />
+</button>
+<button
+type="button"
+onClick={toggleFullscreen}
+aria-label="Fullscreen"
+className="px-2.5 py-1 rounded-lg hover:bg-white/10 font-bold text-[11px] text-white cursor-pointer"
 >
 {isFullscreen ? 'تصغير' : 'تكبير'}
 </button>
 </div>
 </div>
 </div>
+</div>
 );
 }
+
 function YouTubeSecuredPlayer({ videoId, title, onProgress }) {
 const wrapRef = useRef(null);
 const frameRef = useRef(null);
 const hideTimerRef = useRef(null);
 const [ready, setReady] = useState(false);
-const [playing, setPlaying] = useState(true);
+const [playing, setPlaying] = useState(false);
 const [ended, setEnded] = useState(false);
+const [muted, setMuted] = useState(false);
 const [currentTime, setCurrentTime] = useState(0);
 const [duration, setDuration] = useState(0);
 const [rate, setRate] = useState(1);
@@ -4113,6 +4109,13 @@ setCurrentTime(val);
 }
 };
 
+const toggleMute = () => {
+revealControls();
+const nextMuted = !muted;
+setMuted(nextMuted);
+cmd(nextMuted ? 'mute' : 'unMute');
+};
+
 const selectRate = (nextRate) => {
 revealControls();
 setRate(nextRate);
@@ -4170,7 +4173,7 @@ return (
 
 const src =
 `https://www.youtube-nocookie.com/embed/${videoId}?enablejsapi=1&controls=0&disablekb=1&fs=0&rel=0` +
-`&modestbranding=1&iv_load_policy=3&playsinline=1&autoplay=1&cc_load_policy=0&vq=${quality}`;
+`&modestbranding=1&iv_load_policy=3&playsinline=1&autoplay=0&cc_load_policy=0&vq=${quality}`;
 
 const currentQualityLabel = qualities.find((q) => q.id === quality)?.label || '720p HD';
 
@@ -4194,66 +4197,52 @@ onLoad={() => setReady(true)}
 className="absolute inset-0 w-full h-full border-0 pointer-events-none"
 />
 
-{/* طبقة تمنع أي ضغطة على مشغل YouTube نفسه */}
+{/* طبقة اللمس لإظهار وإخفاء التحكمات كل 4 ثواني */}
 <div onClick={handleTapOverlay} onContextMenu={(e) => e.preventDefault()} className="absolute inset-0 z-10 cursor-pointer" />
-{/* تغطية الشريط العلوي (العنوان/القناة/مشاركة) */}
+{/* تغطية الشريط العلوي وركن الشعار */}
 <div className="absolute inset-x-0 top-0 z-20 h-16 bg-black pointer-events-none" />
-{/* تغطية ركن الشعار */}
 <div className="absolute bottom-0 right-0 z-20 w-32 h-12 bg-black pointer-events-none" />
 
-{(!ready || !playing || ended) && (
+{/* زر التشغيل المركزي قبل البدء أو عند الإيقاف المؤقت */}
+{(!playing || ended) && (
 <div
 onClick={togglePlay}
-className={`absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 cursor-pointer ${
-ended || !ready ? 'bg-black' : 'bg-black/95'
-}`}
->
-<span className="px-5 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 text-sm font-black">
-{!ready ? 'جاري تحميل الفيديو...' : ended ? 'إعادة المشاهدة' : 'متابعة التشغيل'}
-</span>
-</div>
-)}
-
-<div
-aria-hidden="true"
-className="pointer-events-none absolute inset-0 z-[25] flex items-center justify-center opacity-15 text-[11px] font-mono text-cyan-200 -rotate-12"
->
-{title || 'Mr.A Elqweay'} • MR.A ELQWEAY SHIELD
-</div>
-
-{/* الترس العلوي وقائمة السرعة والدقة */}
-<div
-className={`absolute top-3 right-3 z-40 transition-opacity duration-300 ${
-controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+className={`absolute inset-0 z-30 flex items-center justify-center cursor-pointer ${
+ended ? 'bg-black/85' : 'bg-black/45'
 }`}
 >
 <button
 type="button"
-onClick={(e) => {
-e.stopPropagation();
-revealControls();
-setSettingsOpen((prev) => !prev);
-setSettingsTab('main');
-}}
-aria-label="إعدادات الفيديو"
-className="px-3 py-1.5 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-slate-700 text-white font-bold flex items-center gap-1.5 text-xs shadow-lg cursor-pointer"
+aria-label={!ready ? 'Loading' : ended ? 'Replay' : 'Play'}
+className="w-16 h-16 rounded-full bg-black/75 hover:bg-black/90 text-white flex items-center justify-center shadow-2xl border border-white/20 cursor-pointer"
 >
-<Settings className="w-4 h-4 text-cyan-300" />
-<span>إعدادات</span>
+<Play className="w-8 h-8 fill-white text-white ml-0.5" />
 </button>
+</div>
+)}
 
-{settingsOpen && (
+{/* علامة مائية شبه شفافة */}
+<div
+aria-hidden="true"
+style={{ opacity: 0.14 }}
+className="pointer-events-none absolute inset-0 z-[25] flex items-center justify-center text-[11px] font-mono text-white -rotate-12"
+>
+{title || 'Mr.A Elqweay'} • MR.A ELQWEAY
+</div>
+
+{/* قائمة الإعدادات (السرعة والدقة) */}
+{settingsOpen && controlsVisible && (
 <div
 dir="rtl"
 onClick={(e) => e.stopPropagation()}
-className="mt-2 w-56 rounded-2xl bg-slate-950/95 border border-slate-700 text-white shadow-2xl p-2 text-xs space-y-1"
+className="absolute bottom-14 right-3 z-50 w-56 rounded-2xl bg-black/95 border border-white/15 text-white shadow-2xl p-2 text-xs space-y-1"
 >
 {settingsTab === 'main' && (
 <>
 <button
 type="button"
 onClick={() => setSettingsTab('speed')}
-className="w-full px-3 py-2 rounded-xl hover:bg-slate-800 flex items-center justify-between font-bold cursor-pointer"
+className="w-full px-3 py-2 rounded-xl hover:bg-white/10 flex items-center justify-between font-bold cursor-pointer"
 >
 <span>سرعة التشغيل</span>
 <span className="text-cyan-300 font-mono">{rate}x</span>
@@ -4261,7 +4250,7 @@ className="w-full px-3 py-2 rounded-xl hover:bg-slate-800 flex items-center just
 <button
 type="button"
 onClick={() => setSettingsTab('quality')}
-className="w-full px-3 py-2 rounded-xl hover:bg-slate-800 flex items-center justify-between font-bold cursor-pointer"
+className="w-full px-3 py-2 rounded-xl hover:bg-white/10 flex items-center justify-between font-bold cursor-pointer"
 >
 <span>دقة الفيديو</span>
 <span className="text-emerald-300 font-mono">{currentQualityLabel}</span>
@@ -4274,9 +4263,9 @@ className="w-full px-3 py-2 rounded-xl hover:bg-slate-800 flex items-center just
 <button
 type="button"
 onClick={() => setSettingsTab('main')}
-className="w-full px-3 py-1.5 rounded-xl bg-slate-900 text-cyan-300 font-extrabold text-right cursor-pointer"
+className="w-full px-3 py-1.5 rounded-xl bg-white/10 text-cyan-300 font-extrabold text-right cursor-pointer"
 >
-← رجوع للإعدادات
+← رجوع
 </button>
 {rates.map((r) => (
 <button
@@ -4284,7 +4273,7 @@ key={r}
 type="button"
 onClick={() => selectRate(r)}
 className={`w-full px-3 py-2 rounded-xl text-right font-mono font-bold cursor-pointer ${
-rate === r ? 'bg-emerald-500/20 text-emerald-300' : 'hover:bg-slate-800'
+rate === r ? 'bg-rose-600/30 text-rose-200' : 'hover:bg-white/10'
 }`}
 >
 {r === 1 ? 'عادي (1x)' : `${r}x`}
@@ -4298,9 +4287,9 @@ rate === r ? 'bg-emerald-500/20 text-emerald-300' : 'hover:bg-slate-800'
 <button
 type="button"
 onClick={() => setSettingsTab('main')}
-className="w-full px-3 py-1.5 rounded-xl bg-slate-900 text-emerald-300 font-extrabold text-right cursor-pointer"
+className="w-full px-3 py-1.5 rounded-xl bg-white/10 text-emerald-300 font-extrabold text-right cursor-pointer"
 >
-← رجوع للإعدادات
+← رجوع
 </button>
 {qualities.map((q) => (
 <button
@@ -4308,7 +4297,7 @@ key={q.id}
 type="button"
 onClick={() => selectQuality(q.id)}
 className={`w-full px-3 py-2 rounded-xl text-right font-bold cursor-pointer ${
-quality === q.id ? 'bg-emerald-500/20 text-emerald-300' : 'hover:bg-slate-800'
+quality === q.id ? 'bg-rose-600/30 text-rose-200' : 'hover:bg-white/10'
 }`}
 >
 {q.label}
@@ -4318,42 +4307,11 @@ quality === q.id ? 'bg-emerald-500/20 text-emerald-300' : 'hover:bg-slate-800'
 )}
 </div>
 )}
-</div>
 
-{/* أزرار منتصف الشاشة: -10s ، تشغيل/إيقاف ، +10s */}
+{/* الشريط السفلي الموحد: تشغيل/إيقاف، -10s، +10s، شريط التقدم والوقت، الصوت، الترس، تكبير */}
 <div
-className={`absolute inset-x-0 top-1/2 -translate-y-1/2 z-40 flex items-center justify-center gap-6 transition-opacity duration-300 ${
-controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-}`}
->
-<button
-type="button"
-onClick={(e) => { e.stopPropagation(); seekBy(-10); }}
-className="px-3.5 py-2.5 rounded-full bg-slate-950/85 hover:bg-slate-900 border border-slate-700 text-white font-mono font-black text-xs shadow-lg cursor-pointer"
->
--10s
-</button>
-
-<button
-type="button"
-onClick={(e) => { e.stopPropagation(); togglePlay(); }}
-className="px-5 py-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-xl cursor-pointer"
->
-{playing && !ended ? 'إيقاف' : 'تشغيل'}
-</button>
-
-<button
-type="button"
-onClick={(e) => { e.stopPropagation(); seekBy(10); }}
-className="px-3.5 py-2.5 rounded-full bg-slate-950/85 hover:bg-slate-900 border border-slate-700 text-white font-mono font-black text-xs shadow-lg cursor-pointer"
->
-+10s
-</button>
-</div>
-
-{/* الشريط السفلي البسيط: شريط التقدم + الوقت + تكبير الشاشة */}
-<div
-className={`absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-3 pb-2.5 pt-6 space-y-1.5 text-white text-xs transition-opacity duration-300 ${
+onClick={(e) => e.stopPropagation()}
+className={`absolute inset-x-0 bottom-0 z-40 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 pb-2.5 pt-5 space-y-2 text-white text-xs transition-opacity duration-300 ${
 controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
 }`}
 >
@@ -4363,26 +4321,74 @@ min={0}
 max={duration || 100}
 step={0.5}
 value={currentTime}
-onChange={onSeek}
+onChange={handleSeekChange}
 aria-label="Seek lecture"
-className="w-full h-1.5 accent-emerald-400 cursor-pointer"
+className="w-full h-1.5 accent-rose-600 cursor-pointer"
 />
 <div className="flex items-center justify-between gap-2">
-<span className="font-mono text-[11px] text-cyan-300">
-{fmt(currentTime)} / {fmt(duration)}
-</span>
+<div className="flex items-center gap-2">
 <button
 type="button"
-onClick={(e) => { e.stopPropagation(); toggleFull(); }}
-className="px-3 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-white font-bold text-xs cursor-pointer"
+onClick={togglePlay}
+aria-label={playing && !ended ? 'Pause' : 'Play'}
+className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+>
+{playing && !ended ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white" />}
+</button>
+<button
+type="button"
+onClick={() => seekBy(-10)}
+className="px-2 py-1 rounded-lg hover:bg-white/10 font-mono font-bold text-[11px] text-white/90 cursor-pointer"
+>
+-10s
+</button>
+<button
+type="button"
+onClick={() => seekBy(10)}
+className="px-2 py-1 rounded-lg hover:bg-white/10 font-mono font-bold text-[11px] text-white/90 cursor-pointer"
+>
++10s
+</button>
+<span className="px-1 font-mono text-[11px] text-white/85">
+{fmt(currentTime)} / {fmt(duration)}
+</span>
+</div>
+<div className="flex items-center gap-1.5">
+<button
+type="button"
+onClick={toggleMute}
+aria-label={muted ? 'Unmute' : 'Mute'}
+className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+>
+<Volume2 className={`w-4 h-4 ${muted ? 'opacity-45' : 'opacity-100'}`} />
+</button>
+<button
+type="button"
+onClick={() => {
+revealControls();
+setSettingsOpen((prev) => !prev);
+setSettingsTab('main');
+}}
+aria-label="Settings"
+className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+>
+<Settings className="w-4 h-4" />
+</button>
+<button
+type="button"
+onClick={toggleFullscreen}
+aria-label="Fullscreen"
+className="px-2.5 py-1 rounded-lg hover:bg-white/10 font-bold text-[11px] text-white cursor-pointer"
 >
 {isFullscreen ? 'تصغير' : 'تكبير'}
 </button>
 </div>
 </div>
 </div>
+</div>
 );
 }
+
 function PlatformSupportWidget({
 portalRole = 'student',
 userName = '',
@@ -6731,14 +6737,14 @@ className={`student-shield-active min-h-screen transition-colors duration-300 re
           }`}
 >
 <div
-style={{ top: globalWmPos1.top, left: globalWmPos1.left }}
-className="watermark-float fixed z-40 pointer-events-none px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/25 text-cyan-200/55 text-[11px] font-mono font-black tracking-wide"
+style={{ top: globalWmPos1.top, left: globalWmPos1.left, opacity: 0.22 }}
+className="watermark-float fixed z-40 pointer-events-none px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-400/20 text-cyan-200/60 text-[11px] font-mono font-black tracking-wide"
 >
 🛡️ {student.studentCode} • {globalLiveClock}
 </div>
 <div
-style={{ top: globalWmPos2.top, left: globalWmPos2.left }}
-className="watermark-float fixed z-40 pointer-events-none px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-200/50 text-[11px] font-mono font-black tracking-wide"
+style={{ top: globalWmPos2.top, left: globalWmPos2.left, opacity: 0.22 }}
+className="watermark-float fixed z-40 pointer-events-none px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/20 text-emerald-200/60 text-[11px] font-mono font-black tracking-wide"
 >
 {student.fullName} • {deviceFingerprint}
 </div>
@@ -7605,8 +7611,8 @@ className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center jus
 {activeMediaModal.type === 'video' ? (
 <div className="relative aspect-video bg-gradient-to-br from-slate-950 via-teal-950 to-slate-900 flex flex-col items-center justify-center overflow-hidden p-6">
 <div
-style={{ top: watermarkPos.top, left: watermarkPos.left }}
-className="watermark-float absolute z-30 pointer-events-none px-3.5 py-1.5 rounded-lg bg-black/55 border border-cyan-400/50 text-cyan-100 text-xs font-mono font-black shadow-lg"
+style={{ top: watermarkPos.top, left: watermarkPos.left, opacity: 0.24 }}
+className="watermark-float absolute z-30 pointer-events-none px-3 py-1 rounded-lg bg-black/30 border border-cyan-300/25 text-white/80 text-[11px] font-mono font-bold"
 >
 {student.fullName} • {student.studentCode} • {student.studentPhone} • {liveTime}
 </div>
