@@ -8583,11 +8583,12 @@ c.usedByEmail
 )
 .map((c) => String(c.usedByEmail).toLowerCase())
 );
-const divisionStudents = allDivisionStudents.filter((s) => {
+const monthSubscribedStudents = allDivisionStudents.filter((s) => {
 const subs = Array.isArray(s.subscribedMonths) ? s.subscribedMonths : [];
 const em = String(s.email || '').toLowerCase();
 return subs.includes(activeMonth.id) || (em && usedEmailsInActiveMonth.has(em));
 });
+const divisionStudents = allDivisionStudents;
 const filteredDivisionStudents = divisionStudents.filter((st) => {
 const q = sanitizeText(studentSearchQuery, 60).trim().toLowerCase();
 if (!q) return true;
@@ -8608,7 +8609,7 @@ const monthCodes = safeVoucherCodes.filter(
 (c) => String(c.divisionId) === String(selectedDivisionId) && String(c.monthId) === String(activeMonth.id)
 );
 const divisionHomeworkRooms = (homeworkRooms || []).filter(
-(r) => r.divisionId === selectedDivisionId && (!r.monthId || r.monthId === activeMonth.id)
+(r) => r.divisionId === selectedDivisionId && String(r.monthId || '') === String(activeMonth.id || '')
 );
 const activeAdminHwRoom =
 divisionHomeworkRooms.find((r) => r.id === selectedAdminHwRoomId) || divisionHomeworkRooms[0] || null;
@@ -9266,20 +9267,34 @@ if (!isTeacherLoggedIn || !supabaseClient) return;
 let active = true;
 (async () => {
 try {
-const { data: roomsData, error: roomsErr } = await supabaseClient
+let { data: roomsData, error: roomsErr } = await supabaseClient
+.from('homework_rooms')
+.select('id, division_id, month_id, title, created_at')
+.order('created_at', { ascending: false })
+.limit(200);
+if (roomsErr) {
+const fbRooms = await supabaseClient
 .from('homework_rooms')
 .select('id, division_id, title, created_at')
 .order('created_at', { ascending: false })
 .limit(200);
+roomsData = fbRooms.data;
+roomsErr = fbRooms.error;
+}
 if (!roomsErr && Array.isArray(roomsData) && active) {
-setHomeworkRooms(
-roomsData.map((r) => ({
+setHomeworkRooms((prev) => {
+const prevById = new Map((Array.isArray(prev) ? prev : []).map((x) => [String(x.id), x]));
+return roomsData.map((r) => {
+const oldR = prevById.get(String(r.id)) || {};
+return {
 id: r.id,
 divisionId: r.division_id,
+monthId: r.month_id || oldR.monthId || '',
 title: r.title,
-createdAt: r.created_at ? new Date(r.created_at).toLocaleDateString('ar-EG') : ''
-}))
-);
+createdAt: r.created_at ? new Date(r.created_at).toLocaleDateString('ar-EG') : (oldR.createdAt || '')
+};
+});
+});
 }
 const { data: subsData, error: subsErr } = await supabaseClient
 .from('homework_submissions')
@@ -9423,6 +9438,7 @@ setHomeworkRooms((prev) => [createdRoom, ...(prev || [])]);
 syncRowToRelationalTable('homework_rooms', {
 id: createdRoom.id,
 division_id: createdRoom.divisionId,
+month_id: createdRoom.monthId,
 title: createdRoom.title
 }, 'id').catch(() => {});
 setSelectedAdminHwRoomId(createdRoom.id);
@@ -9803,6 +9819,7 @@ className={`w-full flex items-center justify-between gap-2 px-3.5 py-3 rounded-2
 <div className="p-4 rounded-2xl bg-slate-900/95 border border-slate-800">
 <span className="text-[11px] text-slate-400 font-bold block">طلاب ({currentDivision.title})</span>
 <span className="text-2xl font-black text-emerald-400 font-mono">{divisionStudents.length}</span>
+<span className="text-[10px] text-cyan-300 font-bold block mt-0.5">مشتركو الشهر: {monthSubscribedStudents.length}</span>
 </div>
 <div className="p-4 rounded-2xl bg-slate-900/95 border border-slate-800">
 <span className="text-[11px] text-slate-400 font-bold block">محاضرات الشهر</span>
@@ -11214,7 +11231,7 @@ className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border bor
 <div>
 <h2 className="text-lg font-extrabold">سجل بيانات الطلاب وأرقام أولياء الأمور</h2>
 <p className="text-xs text-slate-400">
-إجمالي الطلاب في ({currentDivision.title}): {divisionStudents.length} طالب
+إجمالي طلاب ({currentDivision.title}): {divisionStudents.length} طالب • مشتركو ({activeMonth.name}): {monthSubscribedStudents.length} طالب
 </p>
 </div>
 </div>
