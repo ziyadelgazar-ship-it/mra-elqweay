@@ -3700,6 +3700,7 @@ el.currentTime = val;
 setCurrentTime(val);
 }
 };
+const handleSeekChange = onSeek;
 
 const toggleMute = () => {
 revealControls();
@@ -4108,6 +4109,7 @@ cmd('seekTo', [val, true]);
 setCurrentTime(val);
 }
 };
+const handleSeekChange = onSeek;
 
 const toggleMute = () => {
 revealControls();
@@ -4158,6 +4160,7 @@ try { screen.orientation.unlock(); } catch (_) {}
 }
 }
 };
+const toggleFullscreen = toggleFull;
 
 if (isFileProtocol) {
 return (
