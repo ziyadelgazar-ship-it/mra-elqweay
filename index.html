@@ -6100,6 +6100,7 @@ const expiresAtIso = new Date(Date.now() + COMMENT_TTL_MS).toISOString();
 const newCmt = {
 id: `cmt-${Date.now()}`,
 divisionId: student.divisionId,
+monthId: currentMonth?.id || '',
 lectureTitle: selectedLectureForComment,
 studentName: student.fullName,
 studentCode: student.studentCode,
@@ -8570,7 +8571,23 @@ const safeComments = Array.isArray(comments) ? comments.filter((c) => c && typeo
 const safeAdminResults = Array.isArray(adminResults) ? adminResults.filter((r) => r && typeof r === 'object') : [];
 const safeIssuedCertificates = Array.isArray(issuedCertificates) ? issuedCertificates.filter((c) => c && typeof c === 'object') : [];
 const safeMonthsData = Array.isArray(monthsData) ? monthsData.filter((m) => m && typeof m === 'object') : [];
-const divisionStudents = safeStudents.filter((s) => s.divisionId === selectedDivisionId);
+const allDivisionStudents = safeStudents.filter((s) => s.divisionId === selectedDivisionId);
+const usedEmailsInActiveMonth = new Set(
+safeVoucherCodes
+.filter(
+(c) =>
+c.divisionId === selectedDivisionId &&
+c.monthId === activeMonth.id &&
+c.status === 'used' &&
+c.usedByEmail
+)
+.map((c) => String(c.usedByEmail).toLowerCase())
+);
+const divisionStudents = allDivisionStudents.filter((s) => {
+const subs = Array.isArray(s.subscribedMonths) ? s.subscribedMonths : [];
+const em = String(s.email || '').toLowerCase();
+return subs.includes(activeMonth.id) || (em && usedEmailsInActiveMonth.has(em));
+});
 const filteredDivisionStudents = divisionStudents.filter((st) => {
 const q = sanitizeText(studentSearchQuery, 60).trim().toLowerCase();
 if (!q) return true;
@@ -8581,17 +8598,27 @@ return (
 (st.studentCode || '').toLowerCase().includes(q)
 );
 });
-const monthLectures = safeLectures.filter((l) => l.divisionId === selectedDivisionId && l.monthId === activeMonth.id);
-const monthQuizzes = safeQuizzes.filter((q) => q.divisionId === selectedDivisionId && q.monthId === activeMonth.id);
-const monthCodes = safeVoucherCodes.filter((c) => c.divisionId === selectedDivisionId && c.monthId === activeMonth.id);
-const divisionHomeworkRooms = (homeworkRooms || []).filter((r) => r.divisionId === selectedDivisionId);
+const monthLectures = safeLectures.filter(
+(l) => String(l.divisionId) === String(selectedDivisionId) && String(l.monthId) === String(activeMonth.id)
+);
+const monthQuizzes = safeQuizzes.filter(
+(q) => String(q.divisionId) === String(selectedDivisionId) && String(q.monthId) === String(activeMonth.id)
+);
+const monthCodes = safeVoucherCodes.filter(
+(c) => String(c.divisionId) === String(selectedDivisionId) && String(c.monthId) === String(activeMonth.id)
+);
+const divisionHomeworkRooms = (homeworkRooms || []).filter(
+(r) => r.divisionId === selectedDivisionId && (!r.monthId || r.monthId === activeMonth.id)
+);
 const activeAdminHwRoom =
 divisionHomeworkRooms.find((r) => r.id === selectedAdminHwRoomId) || divisionHomeworkRooms[0] || null;
 const activeRoomSubmissions = activeAdminHwRoom
 ? (homeworkSubmissions || []).filter((sub) => sub.roomId === activeAdminHwRoom.id)
 : [];
 const totalDivisionSubmissionsCount = (homeworkSubmissions || []).filter(
-(sub) => sub.divisionId === selectedDivisionId
+(sub) =>
+sub.divisionId === selectedDivisionId &&
+(!sub.monthId || sub.monthId === activeMonth.id)
 ).length;
 const rankedStudents = [...divisionStudents]
 .map((st) => ({
@@ -9388,6 +9415,7 @@ if (!title) return;
 const createdRoom = {
 id: `hw-room-${Date.now()}`,
 divisionId: selectedDivisionId,
+monthId: activeMonth.id,
 title,
 createdAt: new Date().toLocaleDateString('ar-EG')
 };
@@ -10194,13 +10222,13 @@ className="w-full py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border b
 </div>
 <HairlineFigure variant="riffle" className="w-20 h-14 shrink-0" />
 </div>
-{safeComments.filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c)).length === 0 ? (
+{safeComments.filter((c) => c.divisionId === selectedDivisionId && (!c.monthId || c.monthId === activeMonth.id) && isCommentStillValid(c)).length === 0 ? (
 <div className="p-8 rounded-3xl border border-dashed border-slate-800 text-center text-xs text-slate-400">
-لا توجد تعليقات نشطة من طلاب ({currentDivision.title}) حالياً (كل تعليق يُحذف تلقائياً بعد 4 أيام).
+لا توجد تعليقات نشطة من طلاب ({currentDivision.title} — {activeMonth.name}) حالياً (كل تعليق يُحذف تلقائياً بعد 4 أيام).
 </div>
 ) : (
 safeComments
-.filter((c) => c.divisionId === selectedDivisionId && isCommentStillValid(c))
+.filter((c) => c.divisionId === selectedDivisionId && (!c.monthId || c.monthId === activeMonth.id) && isCommentStillValid(c))
 .map((cmt) => (
 <div key={cmt.id} className="p-5 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-3">
 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -12004,6 +12032,20 @@ const { data: profData, error: profErr } = await supabaseClient
 .from('student_profiles')
 .select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs')
 .limit(2000);
+let subsByEmail = new Map();
+try {
+const { data: subsRows } = await supabaseClient
+.from('student_month_subscriptions')
+.select('student_email, month_id')
+.limit(5000);
+(Array.isArray(subsRows) ? subsRows : []).forEach((sr) => {
+const em = String(sr.student_email || '').toLowerCase();
+if (!em || !sr.month_id) return;
+const list = subsByEmail.get(em) || [];
+if (!list.includes(sr.month_id)) list.push(sr.month_id);
+subsByEmail.set(em, list);
+});
+} catch (_) {}
 if (!profErr && Array.isArray(profData) && alive) {
 setStudents((prev) => {
 const byEmail = new Map((Array.isArray(prev) ? prev : []).map((s) => [String(s.email || '').toLowerCase(), s]));
@@ -12012,6 +12054,9 @@ const em = String(p.email || '').toLowerCase();
 if (!em) return;
 const old = byEmail.get(em) || {};
 const serverLogs = Array.isArray(p.lecture_logs) ? p.lecture_logs : (old.lectureLogs || []);
+const mergedSubs = Array.from(
+new Set([...(Array.isArray(old.subscribedMonths) ? old.subscribedMonths : []), ...(subsByEmail.get(em) || [])])
+);
 byEmail.set(em, {
 ...old,
 id: p.user_id || old.id || Date.now(),
@@ -12021,6 +12066,7 @@ studentPhone: p.student_phone || old.studentPhone || '',
 parentPhone: p.parent_phone || old.parentPhone || '',
 divisionId: p.division_id || old.divisionId || 'div-1',
 studentCode: p.student_code || old.studentCode || '',
+subscribedMonths: mergedSubs,
 boundDevice: p.bound_device ?? old.boundDevice ?? null,
 lecturesWatched: Math.max(Number(p.lectures_watched) || 0, serverLogs.length),
 totalQuizPoints: Number(p.total_quiz_points) ?? old.totalQuizPoints ?? 0,
