@@ -1366,6 +1366,41 @@ return { ok: !error, error: error?.message || null };
 return { ok: false, error: err?.message || 'Profile sync error' };
 }
 }
+async function upsertMonthToCloud(monthRow) {
+if (!supabaseClient || !monthRow?.id) return { ok: false, error: 'no-client' };
+const baseRow = {
+id: String(monthRow.id),
+division_id: String(monthRow.division_id || 'div-1'),
+name: String(monthRow.name || 'شهر'),
+is_unlocked: Boolean(monthRow.is_unlocked),
+unlock_hint: String(monthRow.unlock_hint || `مغلق — يتطلب كود تفعيل (${monthRow.name || ''}) من المستر`)
+};
+const fullRow = { ...baseRow, cover_image: String(monthRow.cover_image || '') };
+try {
+let { error } = await supabaseClient.from('months').upsert(fullRow, { onConflict: 'id' });
+if (error && /cover_image|column/i.test(String(error.message || ''))) {
+const retry = await supabaseClient.from('months').upsert(baseRow, { onConflict: 'id' });
+error = retry.error;
+}
+if (!error) return { ok: true, error: null };
+try {
+const { error: rpcErr } = await supabaseClient.rpc('upsert_month_rpc', {
+p_id: baseRow.id,
+p_division_id: baseRow.division_id,
+p_name: baseRow.name,
+p_is_unlocked: baseRow.is_unlocked,
+p_unlock_hint: baseRow.unlock_hint,
+p_cover_image: fullRow.cover_image
+});
+if (!rpcErr) return { ok: true, error: null };
+return { ok: false, error: `${error.message || ''} | ${rpcErr.message || ''}` };
+} catch (_) {
+return { ok: false, error: error.message || 'Month sync error' };
+}
+} catch (err) {
+return { ok: false, error: err?.message || 'Month sync error' };
+}
+}
 async function syncRowToRelationalTable(tableName, rowObj, onConflictCol = 'id') {
 if (!supabaseClient || !rowObj) return { ok: false, error: 'no-client' };
 try {
@@ -3701,7 +3736,6 @@ el.currentTime = val;
 setCurrentTime(val);
 }
 };
-const handleSeekChange = onSeek;
 const zoomIn = () => { revealControls(); setZoom((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100)); };
 const zoomOut = () => { revealControls(); setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100)); };
 
@@ -4131,7 +4165,6 @@ cmd('seekTo', [val, true]);
 setCurrentTime(val);
 }
 };
-const handleSeekChange = onSeek;
 const zoomIn = () => { revealControls(); setZoom((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100)); };
 const zoomOut = () => { revealControls(); setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100)); };
 
@@ -8736,17 +8769,14 @@ setLectures((prev) => [newLec, ...prev]);
 (async () => {
 if (supabaseClient) {
 try {
-await supabaseClient.from('months').upsert(
-{
+await upsertMonthToCloud({
 id: activeMonth.id,
 division_id: activeMonth.divisionId || selectedDivisionId,
 name: activeMonth.name || 'شهر',
 is_unlocked: Boolean(activeMonth.isUnlocked),
 unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
 cover_image: activeMonth.coverImage || ''
-},
-{ onConflict: 'id', ignoreDuplicates: true }
-);
+});
 } catch (_) {}
 }
 const lecRes = await syncRowToRelationalTable('lectures', {
@@ -9008,19 +9038,16 @@ if (!pubSess?.session?.user) {
 showToast('⛔ جلسة المستر غير نشطة على السيرفر — سجل خروج وادخل بحساب المستر أولاً ثم انشر الكويز.');
 return;
 }
-const { error: monthErr } = await supabaseClient.from('months').upsert(
-{
+const monthRes = await upsertMonthToCloud({
 id: activeMonth.id,
 division_id: activeMonth.divisionId || selectedDivisionId,
 name: activeMonth.name || 'شهر',
 is_unlocked: Boolean(activeMonth.isUnlocked),
 unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
 cover_image: activeMonth.coverImage || ''
-},
-{ onConflict: 'id', ignoreDuplicates: true }
-);
-if (monthErr) {
-showToast(`⛔ فشل تسجيل الشهر على السيرفر (${monthErr.code || 'DB'}): ${monthErr.message}. تأكد من صلاحية teacher في Supabase.`);
+});
+if (!monthRes.ok) {
+showToast(`⛔ فشل تسجيل الشهر على السيرفر: ${monthRes.error || 'خطأ صلاحيات'}. نفّذ كود SQL في Supabase.`);
 return;
 }
 } catch (err) {
@@ -11741,16 +11768,16 @@ const finalMonthCover = newMonthImage
 : '';
 const created = { id: createdId, divisionId: selectedDivisionId, name: createdName, coverImage: finalMonthCover };
 setMonths((p) => [...p, created]);
-syncRowToRelationalTable('months', {
+upsertMonthToCloud({
 id: createdId,
 division_id: selectedDivisionId,
 name: createdName,
 is_unlocked: false,
 unlock_hint: `مغلق — يتطلب كود تفعيل (${createdName}) من المستر`,
 cover_image: finalMonthCover || ''
-}, 'id').then((r) => {
+}).then((r) => {
 if (supabaseClient && r && r.ok === false) {
-showToast(`⚠️ الشهر اتحفظ محلياً بس فشل حفظه على السيرفر (${r.error || 'خطأ صلاحيات'}). تأكد من تسجيل الدخول بحساب المستر وتنفيذ كود SQL.`);
+showToast(`⚠️ الشهر اتحفظ محلياً بس فشل حفظه على السيرفر (${r.error || 'خطأ صلاحيات'}). نفّذ كود SQL في Supabase.`);
 }
 }).catch(() => {});
 if (setMonthsData) {
