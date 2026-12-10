@@ -336,7 +336,7 @@ return dataUrl;
 }
 async function uploadFileToSupabaseStorage(file, folder = 'lectures') {
 if (!file || !supabaseClient) return { url: '', path: '', error: null };
-if (!/^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*$/.test(String(folder))) {
+if (!/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(String(folder))) {
 return { url: '', path: '', error: 'مسار الرفع غير صالح.' };
 }
 try {
@@ -487,9 +487,6 @@ const p1 = (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 const p2 = (h3 >>> 0).toString(36);
 return `${p1}.${p2}`;
 }
-function computeAnswerToken(questionId, optionIndex) {
-return computeIntegritySig(`ANS_LOCK::${questionId}::OPT_${optionIndex}`);
-}
 function sanitizeText(rawInput, maxLen = 600) {
 if (rawInput === null || rawInput === undefined) return '';
 return String(rawInput)
@@ -522,11 +519,8 @@ const TEACHER_ONLY_STORE_KEYS = [
 'mra_students', 'mra_quiz_results', 'mra_voucher_codes',
 'mra_admin_months', 'mra_admin_lectures', 'mra_admin_quizzes'
 ];
-const PUBLIC_READ_STORE_KEYS = ['mra_teacher_photo', 'mra_teacher_whatsapp_number'];
 const CLOUD_REQUIRED = isSupabaseConfigured;
 const CLOUD_UNAVAILABLE_MSG = 'تعذر الاتصال بخدمة الحسابات الآمنة. تحقق من الإنترنت ثم أعد تحميل الصفحة.';
-const SIGNUP_EMAIL_SUBJECT = 'Confirm Your Signup';
-const SIGNUP_EMAIL_SENDER = 'Supabase Auth';
 const GENERIC_AUTH_ERROR = 'بيانات الدخول غير صحيحة، أو الحساب يحتاج تفعيل الإيميل.';
 const GlobalRateGuard = (() => {
 const actionTimestamps = {};
@@ -946,7 +940,7 @@ useEffect(() => {
 try {
 if (spanRef.current && window.lucide && typeof window.lucide.createIcons === 'function') {
 const safeIconName = /^[a-z0-9-]{1,40}$/.test(String(name || '')) ? name : 'circle';
-const safeIconClass = String(className || '').replace(/[^a-zA-Z0-9_\-\s\[\]\.:\/%]/g, '');
+const safeIconClass = String(className || '').replace(/[^a-zA-Z0-9_\-\s[\].:\/%]/g, '');
 spanRef.current.innerHTML = `<i data-lucide="${safeIconName}" class="${safeIconClass}"></i>`;
 window.lucide.createIcons({ nameAttr: 'data-lucide' });
 }
@@ -956,7 +950,6 @@ return <span ref={spanRef} className="inline-flex items-center justify-center sh
 }
 const BookOpen = (p) => <LucideIcon name="book-open" {...p} />;
 const ShieldCheck = (p) => <LucideIcon name="shield-check" {...p} />;
-const Phone = (p) => <LucideIcon name="phone" {...p} />;
 const MessageCircle = (p) => <LucideIcon name="message-circle" {...p} />;
 const Sun = (p) => <LucideIcon name="sun" {...p} />;
 const Moon = (p) => <LucideIcon name="moon" {...p} />;
@@ -991,7 +984,6 @@ const Award = (p) => <LucideIcon name="award" {...p} />;
 const Camera = (p) => <LucideIcon name="camera" {...p} />;
 const MessageSquare = (p) => <LucideIcon name="message-square" {...p} />;
 const Settings = (p) => <LucideIcon name="settings" {...p} />;
-const UserCheck = (p) => <LucideIcon name="user-check" {...p} />;
 const AlertTriangle = (p) => <LucideIcon name="alert-triangle" {...p} />;
 const FileText = (p) => <LucideIcon name="file-text" {...p} />;
 const ImageIcon = (p) => <LucideIcon name="image" {...p} />;
@@ -1283,25 +1275,6 @@ img.src = dataUrl;
 reader.onerror = () => resolve('');
 reader.readAsDataURL(file);
 });
-}
-const N8N_WEBHOOK_GUARD_SECRET = '';
-async function getWebhookGuardHeaders() {
-const headers = {
-'Content-Type': 'application/json',
-'X-Platform-Client': 'MrA-Elqweay-Web',
-'X-Platform-Origin': typeof window !== 'undefined' ? window.location.origin : 'browser'
-};
-if (N8N_WEBHOOK_GUARD_SECRET) {
-headers['X-Webhook-Secret'] = N8N_WEBHOOK_GUARD_SECRET;
-}
-try {
-if (supabaseClient) {
-const { data: whSess } = await supabaseClient.auth.getSession();
-const tok = whSess?.session?.access_token;
-if (tok) headers['Authorization'] = `Bearer ${tok}`;
-}
-} catch (_) {}
-return headers;
 }
 async function askN8nAiHub({ mode, prompt, context = {} }, fallbackFn) {
 const cleanPrompt = sanitizeText(prompt, 600).trim();
@@ -1602,8 +1575,6 @@ window.open(fallbackWaUrl, '_blank', 'noopener,noreferrer');
 }
 return { deliveredViaN8n: false };
 }
-const TEACHER_PHONE = '01142061233';
-const DEFAULT_TEACHER_PASS_HASH = ''; // تم إزالة الباسورد الثابت من الكود لزيادة الأمان — الدخول عبر Supabase Auth
 const TRANSLATIONS = {
 ar: {
 platformName: 'منصة Mr.A Elqweay',
@@ -5089,7 +5060,6 @@ const [quizAnswers, setQuizAnswers] = useState({});
 const [submittedQuizReceipt, setSubmittedQuizReceipt] = useState(null);
 const [lockedQuizIds, setLockedQuizIds] = useSecurePersistentState('mra_locked_quizzes', []);
 const [cheatingStrikes, setCheatingStrikes] = useState(0);
-const [cheatingSnapshots, setCheatingSnapshots] = useState([]);
 const [cameraStreamActive, setCameraStreamActive] = useState(false);
 const videoCamRef = useRef(null);
 const cheatingStrikesRef = useRef(0);
@@ -5512,7 +5482,6 @@ imageUrl: capturedImage
 const updatedSnaps = [...cheatingSnapshotsRef.current, snapObj];
 cheatingSnapshotsRef.current = updatedSnaps;
 setCheatingStrikes(nextStrikes);
-setCheatingSnapshots(updatedSnaps);
 if (nextStrikes >= 5) {
 finishQuizSubmission(
 true,
@@ -5555,7 +5524,6 @@ setQuizAnswers(restoredAnswers);
 cheatingStrikesRef.current = 0;
 cheatingSnapshotsRef.current = [];
 setCheatingStrikes(0);
-setCheatingSnapshots([]);
 setSubmittedQuizReceipt(null);
 };
 const [cloudBoard, setCloudBoard] = useState(null);
@@ -8179,7 +8147,6 @@ onTeacherAuthenticatedChange,
 onBackToRoleSelect,
 previewAdmin = false
 }) {
-const [teacherPassHash, setTeacherPassHash] = useSecurePersistentState('mra_teacher_pass_sha256', DEFAULT_TEACHER_PASS_HASH);
 const [isTeacherLoggedIn, setIsTeacherLoggedIn] = useState(() => Boolean(previewAdmin));
 useEffect(() => {
 if (previewAdmin) {
@@ -8206,8 +8173,6 @@ const [teacherEmailInput, setTeacherEmailInput] = useState('');
 const [loginPassError, setLoginPassError] = useState('');
 const [failedLoginCount, setFailedLoginCount] = useState(0);
 const [loginLockoutUntil, setLoginLockoutUntil] = useState(0);
-const [oldPassVerify, setOldPassVerify] = useState('');
-const [isOldPassVerified, setIsOldPassVerified] = useState(false);
 const [newPassInput, setNewPassInput] = useState('');
 const [confirmNewPassInput, setConfirmNewPassInput] = useState('');
 const [showTeacherNewPass, setShowTeacherNewPass] = useState(false);
@@ -8570,7 +8535,6 @@ const safeVoucherCodes = Array.isArray(voucherCodes) ? voucherCodes.filter((c) =
 const safeComments = Array.isArray(comments) ? comments.filter((c) => c && typeof c === 'object') : [];
 const safeAdminResults = Array.isArray(adminResults) ? adminResults.filter((r) => r && typeof r === 'object') : [];
 const safeIssuedCertificates = Array.isArray(issuedCertificates) ? issuedCertificates.filter((c) => c && typeof c === 'object') : [];
-const safeMonthsData = Array.isArray(monthsData) ? monthsData.filter((m) => m && typeof m === 'object') : [];
 const allDivisionStudents = safeStudents.filter((s) => s.divisionId === selectedDivisionId);
 const usedEmailsInActiveMonth = new Set(
 safeVoucherCodes
@@ -11917,7 +11881,7 @@ window.localStorage.setItem(CLEANUP_FLAG, '1');
 } catch (_) {}
 }, []);
 const [masterTeacherEmail, setMasterTeacherEmail] = useSecurePersistentState('mra_master_teacher_email', '');
-const [isBoundTeacherDevice, setIsBoundTeacherDevice] = useSecurePersistentState('mra_is_teacher_device', false);
+const [, setIsBoundTeacherDevice] = useSecurePersistentState('mra_is_teacher_device', false);
 const [selectedRole, setSelectedRole] = useState(() => {
 if (supabaseClient) return null;
 try {
@@ -12468,7 +12432,7 @@ if (!window.mountPlatformApp()) {
 var retryCount = 0;
 var retryTimer = setInterval(function () {
 retryCount++;
-if (mountPlatformApp() || retryCount >= 80) {
+if (window.mountPlatformApp() || retryCount >= 80) {
 clearInterval(retryTimer);
 }
 }, 50);
