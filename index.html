@@ -497,6 +497,17 @@ return String(rawInput)
 .replace(/\bon[a-z]+\s*=/gi, '')
 .slice(0, maxLen);
 }
+function mraNormalizeVoucherCode(raw) {
+let s = String(raw === null || raw === undefined ? '' : raw)
+.replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00A0]/g, '')
+.replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+.replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+.trim()
+.toUpperCase();
+const legacy = s.match(/^IMR[\s\-_\u2013\u2014]*(\d{4})[\s\-_\u2013\u2014]*([A-Z0-9]{4})$/);
+if (legacy) return 'IMR-' + legacy[1] + '-' + legacy[2];
+return s.replace(/[\s\-_\u2013\u2014.]/g, '').slice(0, 32);
+}
 function getVerifiedRole(user) {
 if (!user) return '';
 const r = user.app_metadata && user.app_metadata.role;
@@ -1617,17 +1628,38 @@ const CURRICULUM_DIVISIONS = [
 { id: 'div-3', number: '٣', title: 'تانيه ثانوي بكالوريا', subtitle: '(مسار الهندسه)', subject: 'الكيمياء - بكالوريا' },
 { id: 'div-4', number: '٤', title: 'تالته ثانوي عام وأزهر', subtitle: '(نظام قديم)', subject: 'الكيمياء - الشهادة الثانوية' }
 ];
+const MRA_MONTH_PATCH_REV = 'rename-v1';
+const MRA_MONTH_PATCHES = {
+'m-div1-1': { name: 'مراجعة الترم الأول', isUnlocked: true },
+'m-div2-1': { name: 'مراجعة الترم الأول', isUnlocked: true },
+'m-div3-1': { name: 'الفصل الثاني', isUnlocked: false },
+'m-div4-1': { name: 'الاتزان الأيوني', isUnlocked: false }
+};
+function mraApplyMonthPatches(list, isAdminList) {
+if (!Array.isArray(list)) return list;
+let changed = false;
+const out = list.map((m) => {
+const patch = m && typeof m === 'object' ? MRA_MONTH_PATCHES[m.id] : null;
+if (!patch || m.patchRev === MRA_MONTH_PATCH_REV) return m;
+changed = true;
+const next = { ...m, name: patch.name, patchRev: MRA_MONTH_PATCH_REV };
+next.isUnlocked = patch.isUnlocked;
+next.unlockHint = patch.isUnlocked ? '' : `مغلق — يتطلب كود تفعيل (${patch.name}) من المستر`;
+return next;
+});
+return changed ? out : list;
+}
 const INITIAL_MONTHS_DATA = [
-{ id: 'm-div1-1', divisionId: 'div-1', name: 'الشهر الأول - أولى ثانوي (علوم متكاملة)', isUnlocked: true, lectures: [], quizzes: [] },
-{ id: 'm-div2-1', divisionId: 'div-2', name: 'الشهر الأول - تانية ثانوي أزهر', isUnlocked: true, lectures: [], quizzes: [] },
-{ id: 'm-div3-1', divisionId: 'div-3', name: 'الشهر الأول - تانية ثانوي بكالوريا (مسار الهندسة)', isUnlocked: true, lectures: [], quizzes: [] },
-{ id: 'm-div4-1', divisionId: 'div-4', name: 'الشهر الأول - تالتة ثانوي عام وأزهر', isUnlocked: true, lectures: [], quizzes: [] }
+{ id: 'm-div1-1', divisionId: 'div-1', name: 'مراجعة الترم الأول', isUnlocked: true, patchRev: MRA_MONTH_PATCH_REV, lectures: [], quizzes: [] },
+{ id: 'm-div2-1', divisionId: 'div-2', name: 'مراجعة الترم الأول', isUnlocked: true, patchRev: MRA_MONTH_PATCH_REV, lectures: [], quizzes: [] },
+{ id: 'm-div3-1', divisionId: 'div-3', name: 'الفصل الثاني', isUnlocked: false, unlockHint: 'مغلق — يتطلب كود تفعيل (الفصل الثاني) من المستر', patchRev: MRA_MONTH_PATCH_REV, lectures: [], quizzes: [] },
+{ id: 'm-div4-1', divisionId: 'div-4', name: 'الاتزان الأيوني', isUnlocked: false, unlockHint: 'مغلق — يتطلب كود تفعيل (الاتزان الأيوني) من المستر', patchRev: MRA_MONTH_PATCH_REV, lectures: [], quizzes: [] }
 ];
 const INITIAL_ADMIN_MONTHS = [
-{ id: 'm-div1-1', divisionId: 'div-1', name: 'الشهر الأول' },
-{ id: 'm-div2-1', divisionId: 'div-2', name: 'الشهر الأول' },
-{ id: 'm-div3-1', divisionId: 'div-3', name: 'الشهر الأول' },
-{ id: 'm-div4-1', divisionId: 'div-4', name: 'الشهر الأول' }
+{ id: 'm-div1-1', divisionId: 'div-1', name: 'مراجعة الترم الأول', patchRev: MRA_MONTH_PATCH_REV },
+{ id: 'm-div2-1', divisionId: 'div-2', name: 'مراجعة الترم الأول', patchRev: MRA_MONTH_PATCH_REV },
+{ id: 'm-div3-1', divisionId: 'div-3', name: 'الفصل الثاني', patchRev: MRA_MONTH_PATCH_REV },
+{ id: 'm-div4-1', divisionId: 'div-4', name: 'الاتزان الأيوني', patchRev: MRA_MONTH_PATCH_REV }
 ];
 const INITIAL_HOMEWORK_ROOMS = [];
 const INITIAL_ADMIN_STUDENTS = [];
@@ -4970,7 +5002,7 @@ if (!isPlatformRelated) {
 return 'نأسف لم نفهم اختيارك أنا هنا لمساعدتك في مشاكل المنصة فقط.';
 }
 if (msg.includes('كود') || msg.includes('تفعيل')) {
-return 'لتفعيل الشهر بنجاح: تأكد من إدخال الكود بحروف كبيرة (Capital) وبدون مسافات، وأن الكود مخصص لنفس سنتك الدراسية.';
+return 'لتفعيل الشهر بنجاح: اكتب الكود أرقام فقط زي ما وصلك من المستر، وتأكد إن الكود مخصص لنفس سنتك الدراسية وللشهر اللي بتفعّله.';
 }
 if (msg.includes('فيديو') || msg.includes('محاضرة') || msg.includes('شاشة')) {
 return 'لتشغيل المحاضرات بسلاسة: استخدم متصفح Google Chrome وأغلق أي تطبيقات تصوير شاشة أو VPN لأن نظام الحماية يوقف التشغيل تلقائياً.';
@@ -5930,7 +5962,7 @@ if (rate.isFlood && onTriggerFloodLock) onTriggerFloodLock(rate.waitSec);
 setVoucherFeedback({ type: 'error', text: `تم إبطاء المحاولات للحماية. انتظر ${rate.waitSec} ثانية.` });
 return;
 }
-const code = sanitizeText(voucherInput, 32).trim().toUpperCase();
+const code = mraNormalizeVoucherCode(voucherInput);
 if (!code) {
 setVoucherFeedback({ type: 'error', text: 'يرجى إدخال كود التفعيل.' });
 return;
@@ -7619,10 +7651,16 @@ return scoreB - scoreA;
 <form onSubmit={handleRedeemMonthCode} className="space-y-3">
 <input
 type="text"
+inputMode="numeric"
+pattern="[0-9]*"
+autoComplete="off"
+autoCorrect="off"
+autoCapitalize="off"
+spellCheck={false}
 dir="ltr"
 required
 maxLength={32}
-placeholder="IMR-XXXX-XXXX"
+placeholder="اكتب الكود (أرقام فقط)"
 value={voucherInput}
 onChange={(e) => setVoucherInput(e.target.value)}
 className="w-full text-center font-mono text-base uppercase px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white"
@@ -8182,6 +8220,9 @@ const [selectedDivisionId, setSelectedDivisionId] = useState('div-1');
 const currentDivision =
 CURRICULUM_DIVISIONS.find((d) => d.id === selectedDivisionId) || CURRICULUM_DIVISIONS[0];
 const [months, setMonths] = useSecurePersistentState('mra_admin_months', INITIAL_ADMIN_MONTHS);
+useEffect(() => {
+setMonths((prev) => mraApplyMonthPatches(prev, true));
+}, [months]);
 const safeMonths = Array.isArray(months) ? months.filter((m) => m && typeof m === 'object') : [];
 const divisionMonths = safeMonths.filter((m) => m.divisionId === selectedDivisionId);
 const [selectedMonthId, setSelectedMonthId] = useState('m-div1-1');
@@ -8830,34 +8871,74 @@ showToast(`تم الحفظ والنشر في (${activeMonth.name}) بنجاح!`)
 setIsUploadingLecture(false);
 }
 };
-const handleGenerateVoucher = (e) => {
+const handleGenerateVoucher = async (e) => {
 e.preventDefault();
 const targetLabel = sanitizeText(codeTargetName, 80).trim() || `${activeMonth.name} - ${currentDivision.title}`;
 const qty = Math.min(Math.max(Number(codeCount) || 1, 1), 50);
-const created = Array.from({ length: qty }, () => {
+const usedCodes = new Set((voucherCodes || []).map((c) => String((c && c.code) || '').toUpperCase()));
+const created = [];
+let guard = 0;
+while (created.length < qty && guard < 5000) {
+guard += 1;
 const rndArr = new Uint32Array(2);
 if (window.crypto?.getRandomValues) window.crypto.getRandomValues(rndArr);
 else {
-rndArr[0] = Math.floor(Math.random() * 9000);
-rndArr[1] = Math.floor(Math.random() * 999999);
+rndArr[0] = Math.floor(Math.random() * 4294967295);
+rndArr[1] = Math.floor(Math.random() * 4294967295);
 }
-const part1 = String(1000 + (rndArr[0] % 9000));
-const part2 = rndArr[1].toString(36).toUpperCase().padStart(4, 'X').slice(0, 4);
-return {
-code: `IMR-${part1}-${part2}`,
+const code = String(1 + (rndArr[0] % 9)) + String(rndArr[1] % 1000000000).padStart(9, '0');
+if (usedCodes.has(code)) continue;
+usedCodes.add(code);
+created.push({
+code,
 divisionId: selectedDivisionId,
 monthId: activeMonth.id,
 targetName: targetLabel,
 status: 'unused',
 usedByEmail: null
-};
 });
-setVoucherCodes((prev) => [...created, ...prev]);
-if (supabaseClient) {
-Promise.all(created.map((vc) => syncVoucherToSupabaseCloud(vc))).catch(() => {});
 }
+setVoucherCodes((prev) => [...created, ...prev]);
 setCodeTargetName('');
-showToast(`تم توليد ${qty} كود تفعيل ومزامنتهم مع Supabase بنجاح`);
+if (!supabaseClient) {
+showToast(`تم توليد ${qty} كود (محلي فقط - مفيش اتصال بـ Supabase)`);
+return;
+}
+showToast('جاري حفظ الأكواد على Supabase والتأكد منها...');
+try {
+const monthRes = await upsertMonthToCloud({
+id: activeMonth.id,
+division_id: activeMonth.divisionId || selectedDivisionId,
+name: activeMonth.name || 'شهر',
+is_unlocked: Boolean(activeMonth.isUnlocked),
+unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
+cover_image: activeMonth.coverImage || ''
+});
+const syncResults = await Promise.all(created.map((vc) => syncVoucherToSupabaseCloud(vc)));
+const firstErr = syncResults.find((r) => !r || r.ok === false);
+const { data: verifyRows, error: verifyErr } = await supabaseClient
+.from('month_vouchers')
+.select('code, division_id, month_id, status')
+.in('code', created.map((c) => c.code));
+if (verifyErr) {
+showToast(`⚠️ الأكواد اتولدت بس معرفتش أتأكد منها على Supabase: ${verifyErr.message || ''}`);
+return;
+}
+const okRows = (verifyRows || []).filter(
+(r) =>
+String(r.month_id) === String(activeMonth.id) &&
+String(r.division_id) === String(selectedDivisionId) &&
+String(r.status) === 'unused'
+);
+if (okRows.length === created.length) {
+showToast(`✅ تم توليد ${qty} كود والتأكد من وجودهم صح على Supabase (الشهر والسنة مظبوطين)`);
+} else {
+const reason = (firstErr && firstErr.error) || (!monthRes.ok && monthRes.error) || 'سبب غير معروف';
+showToast(`⛔ ${created.length - okRows.length} كود من ${created.length} مش موجودين على Supabase، والطالب هيشوفهم غلط. السبب: ${reason}`);
+}
+} catch (err) {
+showToast(`⚠️ حصل خطأ أثناء التأكد من الأكواد: ${err?.message || err}`);
+}
 };
 const handleRevokeVoucherAndRemoveMonth = async (vc) => {
 if (!vc) return;
@@ -11964,6 +12045,9 @@ const [students, setStudents] = useSecurePersistentState('mra_students', INITIAL
 const [adminResults, setAdminResults] = useSecurePersistentState('mra_quiz_results', INITIAL_ADMIN_RESULTS);
 const [issuedCertificates, setIssuedCertificates] = useSecurePersistentState('mra_certificates', []);
 const [monthsData, setMonthsData] = useSecurePersistentState('mra_months_data', INITIAL_MONTHS_DATA);
+useEffect(() => {
+setMonthsData((prev) => mraApplyMonthPatches(prev, false));
+}, [monthsData]);
 const [voucherCodes, setVoucherCodes] = useSecurePersistentState('mra_voucher_codes', INITIAL_ADMIN_CODES);
 const [homeworkRooms, setHomeworkRooms] = useSecurePersistentState('mra_homework_rooms', INITIAL_HOMEWORK_ROOMS);
 const [homeworkSubmissions, setHomeworkSubmissions] = useSecurePersistentState('mra_homework_submissions', []);
