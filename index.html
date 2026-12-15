@@ -122,47 +122,47 @@
       }
     })();
   </script><!-- تحميل Supabase SDK للربط السحابي وقاعدة البيانات المشتركة --><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.46.1/dist/umd/supabase.min.js"></script><!-- تحميل أيقونات Lucide --><script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script><style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{font-family:'Cairo','Tajawal',system-ui,sans-serif;background-color:#020617;margin:0;padding:0;overflow-x:hidden;width:100%}.student-shield-active{-webkit-touch-callout:none}.exam-media-shield,.exam-media-shield *{-webkit-user-select:none !important;-moz-user-select:none !important;-ms-user-select:none !important;user-select:none !important;-webkit-touch-callout:none !important}.student-shield-active input,.student-shield-active textarea,.student-shield-active select{-webkit-user-select:text !important;user-select:text !important}.watermark-float{transition:top 1.1s ease-in-out,left 1.1s ease-in-out}html.mra-shield-on,html.mra-shield-on body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}html.mra-shield-on input,html.mra-shield-on textarea,html.mra-shield-on select,html.mra-shield-on [contenteditable=""],html.mra-shield-on [contenteditable="true"]{-webkit-user-select:text;user-select:text}html.mra-shield-on img,html.mra-shield-on video,html.mra-shield-on canvas,html.mra-shield-on svg{-webkit-user-drag:none;-webkit-touch-callout:none}@media print{html,body,#root{display:none !important;visibility:hidden !important;opacity:0 !important}}.anti-capture-blur{filter:blur(36px) brightness(0.04) !important;opacity:0.02 !important;pointer-events:none !important;transition:none !important}::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-track{background:#020617}::-webkit-scrollbar-thumb{background:#1e293b;border-radius:9999px}::-webkit-scrollbar-thumb:hover{background:#10b981}@keyframes mraFloatSlow{0%,100%{transform:translateY(0px) rotate(0deg)}50%{transform:translateY(-7px) rotate(1.5deg)}}@keyframes mraPulseRing{0%{transform:scale(0.95);opacity:0.65}70%{transform:scale(1.18);opacity:0}100%{transform:scale(1.18);opacity:0}}@keyframes mraFadeSlideUp{from{opacity:0;transform:translateY(14px) scale(0.985)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes mraOrbitSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}@keyframes mraShimmerSweep{0%{transform:translateX(-140%) skewX(-18deg)}60%,100%{transform:translateX(220%) skewX(-18deg)}}.mra-anim-float{animation:mraFloatSlow 4.5s ease-in-out infinite}.mra-anim-enter{animation:mraFadeSlideUp 0.45s cubic-bezier(0.22,1,0.36,1) both}.mra-orbit-slow{transform-origin:center;animation:mraOrbitSpin 14s linear infinite}.mra-orbit-reverse{transform-origin:center;animation:mraOrbitSpin 20s linear infinite reverse}.mra-card-shine{position:relative;overflow:hidden}.mra-card-shine::after{content:'';position:absolute;inset:0;width:45%;background:linear-gradient(90deg,transparent,rgba(34,211,238,0.12),transparent);transform:translateX(-140%) skewX(-18deg);pointer-events:none}.mra-card-shine:hover::after{animation:mraShimmerSweep 0.85s ease forwards}.mra-pulse-dot::before{content:'';position:absolute;inset:-4px;border-radius:9999px;border:2px solid rgba(16,185,129,0.65);animation:mraPulseRing 2s infinite;pointer-events:none}@keyframes mraIntroExit{0%{opacity:1;transform:scale(1);filter:blur(0px)}100%{opacity:0;transform:scale(1.07);filter:blur(14px);pointer-events:none}}@keyframes mraRolePortalReveal{0%{opacity:0;transform:translateY(34px) scale(0.92);filter:blur(10px)}65%{opacity:1;transform:translateY(-4px) scale(1.01);filter:blur(0px)}100%{opacity:1;transform:translateY(0) scale(1);filter:blur(0px)}}@keyframes mraStaggerCardIn{0%{opacity:0;transform:translateY(24px) scale(0.94)}100%{opacity:1;transform:translateY(0) scale(1)}}@keyframes mraBtnGlowPulse{0%,100%{box-shadow:0 0 22px rgba(16,185,129,0.45),0 0 42px rgba(34,211,238,0.25)}50%{box-shadow:0 0 34px rgba(16,185,129,0.75),0 0 60px rgba(34,211,238,0.45)}}.mra-intro-exiting{animation:mraIntroExit 0.65s cubic-bezier(0.22,1,0.36,1) forwards}.mra-role-portal-reveal{animation:mraRolePortalReveal 0.85s cubic-bezier(0.16,1,0.3,1) both}.mra-role-card-1{animation:mraStaggerCardIn 0.65s cubic-bezier(0.16,1,0.3,1) 0.18s both}.mra-role-card-2{animation:mraStaggerCardIn 0.65s cubic-bezier(0.16,1,0.3,1) 0.32s both}.mra-role-card-3{animation:mraStaggerCardIn 0.65s cubic-bezier(0.16,1,0.3,1) 0.46s both}.mra-start-journey-btn{animation:mraBtnGlowPulse 2.4s ease-in-out infinite}
-:root{--mra-ease-out:cubic-bezier(0.22,1,0.36,1);--mra-ease-spring:cubic-bezier(0.34,1.32,0.64,1);--mra-dur-micro:150ms;--mra-dur-hover:200ms;--mra-dur-modal:240ms;--mra-dur-page:280ms}
+:root{--mra-ease-out:cubic-bezier(0.16,1,0.3,1);--mra-ease-spring:cubic-bezier(0.34,1.32,0.64,1);--mra-dur-micro:150ms;--mra-dur-hover:220ms;--mra-dur-modal:260ms;--mra-dur-page:320ms}
 button,a,[role="button"],input,textarea,select{touch-action:manipulation}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid rgba(34,211,238,0.75);outline-offset:2px}
 button:not(:disabled){transition:transform var(--mra-dur-micro) var(--mra-ease-out),background-color var(--mra-dur-micro) ease,border-color var(--mra-dur-micro) ease,box-shadow var(--mra-dur-hover) ease,color var(--mra-dur-micro) ease,opacity var(--mra-dur-micro) ease}
-button:not(:disabled):active{transform:scale(0.975)}
+button:not(:disabled):active{transform:scale(0.965)}
 button:disabled{cursor:not-allowed;opacity:0.62}
-@keyframes mraTabPanelIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
-@keyframes mraPortalIn{from{opacity:0;transform:translateY(10px) scale(0.992)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraTabPanelIn{from{opacity:0;transform:translateY(16px) scale(0.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraPortalIn{from{opacity:0;transform:translateY(18px) scale(0.985)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes mraModalBackdropIn{from{opacity:0}to{opacity:1}}
-@keyframes mraModalPanelIn{from{opacity:0;transform:translateY(12px) scale(0.965)}to{opacity:1;transform:translateY(0) scale(1)}}
-@keyframes mraDropdownIn{from{opacity:0;transform:translateY(-6px) scale(0.97)}to{opacity:1;transform:translateY(0) scale(1)}}
-@keyframes mraDrawerIn{from{opacity:0;transform:translateY(14px) scale(0.96)}to{opacity:1;transform:translateY(0) scale(1)}}
-@keyframes mraToastIn{from{opacity:0;transform:translateY(14px) scale(0.96)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraModalPanelIn{from{opacity:0;transform:translateY(18px) scale(0.94)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraDropdownIn{from{opacity:0;transform:translateY(-10px) scale(0.95)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraDrawerIn{from{opacity:0;transform:translateY(18px) scale(0.95)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraToastIn{from{opacity:0;transform:translateY(16px) scale(0.94)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes mraSkeletonWave{0%{background-position:200% 0}100%{background-position:-200% 0}}
-@keyframes mraCardEnter{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
-@keyframes mraScorePop{0%{opacity:0;transform:scale(0.86)}65%{opacity:1;transform:scale(1.03)}100%{opacity:1;transform:scale(1)}}
-@keyframes mraCheckPop{0%{transform:scale(0.88)}55%{transform:scale(1.12)}100%{transform:scale(1)}}
+@keyframes mraCardEnter{from{opacity:0;transform:translateY(15px) scale(0.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes mraScorePop{0%{opacity:0;transform:scale(0.84)}65%{opacity:1;transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}
+@keyframes mraCheckPop{0%{transform:scale(0.82)}55%{transform:scale(1.16)}100%{transform:scale(1)}}
 .mra-portal-enter{animation:mraPortalIn var(--mra-dur-page) var(--mra-ease-out) both}
-.mra-tab-panel-enter{animation:mraTabPanelIn 0.25s var(--mra-ease-out) both}
-.mra-modal-backdrop{animation:mraModalBackdropIn 0.18s ease-out both}
+.mra-tab-panel-enter{animation:mraTabPanelIn 0.32s var(--mra-ease-out) both}
+.mra-modal-backdrop{animation:mraModalBackdropIn 0.2s ease-out both}
 .mra-modal-panel{animation:mraModalPanelIn var(--mra-dur-modal) var(--mra-ease-out) both}
-.mra-dropdown-enter{transform-origin:top center;animation:mraDropdownIn 0.19s var(--mra-ease-out) both}
-.mra-drawer-enter{transform-origin:bottom left;animation:mraDrawerIn 0.22s var(--mra-ease-out) both}
-.mra-toast-enter{animation:mraToastIn 0.26s var(--mra-ease-out) both}
-.mra-skeleton-shimmer{background:linear-gradient(90deg,rgba(30,41,59,0.75) 25%,rgba(51,65,85,0.9) 50%,rgba(30,41,59,0.75) 75%);background-size:200% 100%;animation:mraSkeletonWave 1.6s ease-in-out infinite}
+.mra-dropdown-enter{transform-origin:top center;animation:mraDropdownIn 0.22s var(--mra-ease-out) both}
+.mra-drawer-enter{transform-origin:bottom left;animation:mraDrawerIn 0.24s var(--mra-ease-out) both}
+.mra-toast-enter{animation:mraToastIn 0.28s var(--mra-ease-out) both}
+.mra-skeleton-shimmer{background:linear-gradient(90deg,rgba(30,41,59,0.75) 25%,rgba(51,65,85,0.92) 50%,rgba(30,41,59,0.75) 75%);background-size:200% 100%;animation:mraSkeletonWave 1.6s ease-in-out infinite}
 .mra-nav-item{position:relative;transition:transform var(--mra-dur-hover) var(--mra-ease-out),background-color var(--mra-dur-micro) ease,border-color var(--mra-dur-micro) ease,color var(--mra-dur-micro) ease,box-shadow var(--mra-dur-hover) ease}
-.mra-nav-item:hover{transform:translateX(-2px)}
-[dir="ltr"] .mra-nav-item:hover{transform:translateX(2px)}
+.mra-nav-item:hover{transform:translateX(-4px)}
+[dir="ltr"] .mra-nav-item:hover{transform:translateX(4px)}
 .mra-kpi-card{transition:transform var(--mra-dur-hover) var(--mra-ease-out),border-color var(--mra-dur-hover) ease,box-shadow var(--mra-dur-hover) ease}
-.mra-kpi-card:hover{transform:translateY(-3px);border-color:rgba(34,211,238,0.45);box-shadow:0 12px 28px -10px rgba(6,182,212,0.22)}
+.mra-kpi-card:hover{transform:translateY(-4px);border-color:rgba(34,211,238,0.55);box-shadow:0 14px 30px -10px rgba(6,182,212,0.28)}
 .mra-card-interactive{transition:transform var(--mra-dur-hover) var(--mra-ease-out),border-color var(--mra-dur-hover) ease,box-shadow var(--mra-dur-hover) ease}
-.mra-card-interactive:hover{transform:translateY(-2px);border-color:rgba(16,185,129,0.42);box-shadow:0 10px 24px -10px rgba(16,185,129,0.18)}
-.mra-stagger>*{animation:mraCardEnter 0.26s var(--mra-ease-out) both}
+.mra-card-interactive:hover{transform:translateY(-3px);border-color:rgba(16,185,129,0.5);box-shadow:0 12px 28px -10px rgba(16,185,129,0.22)}
+.mra-stagger>*{animation:mraCardEnter 0.34s var(--mra-ease-out) both}
 .mra-stagger>*:nth-child(1){animation-delay:0ms}
-.mra-stagger>*:nth-child(2){animation-delay:35ms}
-.mra-stagger>*:nth-child(3){animation-delay:70ms}
-.mra-stagger>*:nth-child(4){animation-delay:105ms}
-.mra-stagger>*:nth-child(5){animation-delay:140ms}
-.mra-stagger>*:nth-child(6){animation-delay:175ms}
-.mra-stagger>*:nth-child(7){animation-delay:210ms}
-.mra-stagger>*:nth-child(n+8){animation-delay:240ms}
+.mra-stagger>*:nth-child(2){animation-delay:55ms}
+.mra-stagger>*:nth-child(3){animation-delay:110ms}
+.mra-stagger>*:nth-child(4){animation-delay:165ms}
+.mra-stagger>*:nth-child(5){animation-delay:220ms}
+.mra-stagger>*:nth-child(6){animation-delay:275ms}
+.mra-stagger>*:nth-child(7){animation-delay:330ms}
+.mra-stagger>*:nth-child(n+8){animation-delay:360ms}
 .mra-accordion-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows 0.24s var(--mra-ease-out),opacity 0.2s ease;opacity:0}
 .mra-accordion-body[data-open="true"]{grid-template-rows:1fr;opacity:1}
 .mra-accordion-inner{overflow:hidden}
@@ -3758,7 +3758,7 @@ const rankInfo = cloudParent && cloudParent.ranks ? cloudParent.ranks[String(chi
 const rank = rankInfo ? rankInfo.rank : sameDivStudents.findIndex((s) => s.id === child.id) + 1;
 const childQuizResults = (cloudParent ? cloudParent.results || [] : results).filter((r) => r.studentEmail === child.email);
 return (
-<div key={child.id} className="p-6 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-6 shadow-xl">
+<div key={child.id} className="p-6 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-6 shadow-xl mra-tab-panel-enter">
 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
 <div>
 <span className="px-3 py-1 rounded-full bg-cyan-500/15 text-cyan-300 text-xs font-extrabold">
@@ -3767,11 +3767,25 @@ return (
 <h3 className="text-xl font-black mt-2">{child.fullName}</h3>
 <p className="text-xs text-slate-400 font-mono">كود الطالب: {child.studentCode}</p>
 </div>
-<div className="px-5 py-3 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-center">
-<span className="text-[11px] text-amber-300 font-bold block">الترتيب على الدفعة</span>
-<span className="text-2xl font-black text-amber-400">
-#{rank} من {rankInfo ? rankInfo.total : sameDivStudents.length}
+<div className="grid grid-cols-3 gap-2.5 mra-stagger">
+<div className="mra-kpi-card px-4 py-2.5 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-center">
+<span className="text-[10px] text-amber-300 font-bold block">الترتيب</span>
+<span className="text-lg sm:text-xl font-black text-amber-400 font-mono">
+#<AnimatedNumber value={rank} /> / {rankInfo ? rankInfo.total : sameDivStudents.length}
 </span>
+</div>
+<div className="mra-kpi-card px-4 py-2.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-center">
+<span className="text-[10px] text-emerald-300 font-bold block">الحضور</span>
+<span className="text-lg sm:text-xl font-black text-emerald-400 font-mono">
+<AnimatedNumber value={(child.lectureLogs || []).length} />
+</span>
+</div>
+<div className="mra-kpi-card px-4 py-2.5 rounded-2xl bg-cyan-500/15 border border-cyan-500/35 text-center">
+<span className="text-[10px] text-cyan-300 font-bold block">الكويزات</span>
+<span className="text-lg sm:text-xl font-black text-cyan-400 font-mono">
+<AnimatedNumber value={childQuizResults.length} />
+</span>
+</div>
 </div>
 </div>
 <div className="space-y-3">
@@ -3781,9 +3795,11 @@ return (
 {(child.lectureLogs || []).length === 0 ? (
 <p className="text-xs text-slate-400">لا يوجد سجل حضور مسجل بعد.</p>
 ) : (
-<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-{(child.lectureLogs || []).map((log, i) => (
-<div key={i} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+<div className="grid grid-cols-1 md:grid-cols-2 gap-3 mra-stagger">
+{(child.lectureLogs || []).map((log, i) => {
+const pct = Math.max(0, Math.min(100, Number(log.percent) || (log.status.includes('مكتملة') ? 100 : 0)));
+return (
+<div key={i} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 mra-card-interactive">
 <p className="font-bold text-xs text-white">{log.title}</p>
 <p
 className={`text-xs font-extrabold ${
@@ -3796,8 +3812,10 @@ className={`text-xs font-extrabold ${
 >
 • {log.status}
 </p>
+{pct > 0 && <AnimatedProgressBar percent={pct} heightClass="h-1.5" />}
 </div>
-))}
+);
+})}
 </div>
 )}
 </div>
@@ -3808,11 +3826,13 @@ className={`text-xs font-extrabold ${
 {childQuizResults.length === 0 ? (
 <p className="text-xs text-slate-400">لا توجد كويزات مسجلة للطالب بعد.</p>
 ) : (
-<div className="space-y-2.5">
+<div className="space-y-2.5 mra-stagger">
 {childQuizResults.map((qr) => {
 const qzInfo = quizzes.find((q) => q.id === qr.quizId);
+const scorePct = qr.maxScore > 0 ? Math.round((Number(qr.score || 0) / Number(qr.maxScore)) * 100) : 0;
 return (
-<div key={qr.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+<div key={qr.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2 mra-card-interactive">
+<div className="flex items-center justify-between gap-2">
 <div>
 <p className="font-extrabold text-xs">{qzInfo ? `${qzInfo.quizNumber}: ${qzInfo.title}` : (qr.quizTitle || 'كويز تقييمي')}</p>
 <p className="text-[11px] text-slate-400">زمن الحل: {qr.timeTaken}</p>
@@ -3820,6 +3840,8 @@ return (
 <span className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 font-mono font-black text-sm">
 {qr.score} / {qr.maxScore}
 </span>
+</div>
+<AnimatedProgressBar percent={scorePct} barClassName="bg-gradient-to-l from-cyan-400 to-emerald-400" heightClass="h-1.5" />
 </div>
 );
 })}
@@ -7502,7 +7524,7 @@ fallbackIcon={<div className="p-8 text-center text-xs text-slate-400">جاري �
 )}
 {activeSection === 'months' && (
 <div className="space-y-6">
-<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+<div className="grid grid-cols-1 md:grid-cols-2 gap-4 mra-stagger">
 {studentMonths.map((month) => {
 const isSelected = currentMonth?.id === month.id;
 const isUnlockedForStudent = Boolean(
@@ -7512,7 +7534,7 @@ return (
 <div
 key={month.id}
 onClick={() => setActiveMonthId(month.id)}
-className={`p-4 rounded-3xl border text-right transition-all flex items-center justify-between gap-3.5 cursor-pointer ${
+className={`p-4 rounded-3xl border text-right transition-all flex items-center justify-between gap-3.5 cursor-pointer mra-card-interactive ${
                             isSelected
                               ? darkMode
                                 ? 'bg-slate-900 border-emerald-400 shadow-lg'
@@ -7566,7 +7588,7 @@ className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-6
 {currentMonth && (
 <>
 {!(currentMonth.isUnlocked || (student?.subscribedMonths || []).includes(currentMonth.id)) ? (
-<div className="p-8 rounded-3xl bg-slate-900/95 border border-slate-800 text-center space-y-4">
+<div key={`locked-${currentMonth.id}`} className="p-8 rounded-3xl bg-slate-900/95 border border-slate-800 text-center space-y-4 mra-tab-panel-enter">
 <Lock className="w-10 h-10 text-amber-400 mx-auto" />
 <h3 className="text-xl font-black">{currentMonth.name}</h3>
 <p className="text-xs text-slate-400">{currentMonth.unlockHint || 'مغلق — يتطلب كود تفعيل الشهر من المستر'}</p>
@@ -7578,7 +7600,7 @@ className="px-6 py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600
 </button>
 </div>
 ) : (
-<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+<div key={`month-content-${currentMonth.id}`} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start mra-tab-panel-enter">
 <div className="lg:col-span-7 space-y-4 mra-stagger">
 <h3 className="font-extrabold text-base flex items-center gap-2 text-emerald-400">
 <PlayCircle className="w-5 h-5" /> المحاضرات والملازم والواجبات
@@ -7733,7 +7755,7 @@ const isLocked = lockedQuizIds.includes(qz.id);
 return (
 <div
 key={qz.id}
-className="p-5 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-3.5"
+className="p-5 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-3.5 mra-card-interactive"
 >
 <div className="flex items-center justify-between text-xs">
 <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-extrabold flex items-center gap-1">
@@ -7934,7 +7956,7 @@ className="flex-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text
 {studyTasks.length === 0 ? (
 <p className="text-xs text-slate-400 text-center py-6">لا توجد مهام مضافة بعد. أضف أول مهمة مذاكرة لك بالأعلى!</p>
 ) : (
-<div className="space-y-2.5">
+<div className="space-y-2.5 mra-stagger">
 {studyTasks.map((tk) => (
 <button
 key={tk.id}
@@ -7942,9 +7964,9 @@ type="button"
 onClick={() =>
 setStudyTasks((prev) => prev.map((x) => (x.id === tk.id ? { ...x, completed: !x.completed } : x)))
 }
-className="w-full p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center gap-3 text-right cursor-pointer"
+className="w-full p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center gap-3 text-right cursor-pointer mra-card-interactive"
 >
-{tk.completed ? <CheckSquare className="w-5 h-5 text-emerald-400" /> : <Square className="w-5 h-5 text-amber-400" />}
+{tk.completed ? <CheckSquare className="w-5 h-5 text-emerald-400 mra-check-pop" /> : <Square className="w-5 h-5 text-amber-400" />}
 <span className={`text-xs font-bold ${tk.completed ? 'line-through text-slate-500' : 'text-white'}`}>{tk.title}</span>
 </button>
 ))}
@@ -7960,7 +7982,7 @@ className="w-full p-4 rounded-2xl bg-slate-950 border border-slate-800 flex item
 </h3>
 <HairlineFigure variant="hub" className="w-20 h-16 shrink-0" />
 </div>
-<div className="space-y-2.5">
+<div className="space-y-2.5 mra-stagger">
 {(cloudBoard || [...students]
 .filter((s) => s.divisionId === student.divisionId)
 .sort((a, b) => {
@@ -7970,7 +7992,7 @@ return scoreB - scoreA;
 })
 .map((st) => ({ id: st.id, fullName: st.fullName, points: normalizeBoundedInt(st.lecturesWatched, 0, 500, 0) * 5 + normalizeBoundedInt(st.totalQuizPoints, 0, 100000, 0) })))
 .map((st, idx) => (
-<div key={st.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+<div key={st.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between mra-card-interactive">
 <div className="flex items-center gap-3">
 <span className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-black text-xs">
 #{idx + 1}
@@ -10529,9 +10551,9 @@ if (filteredTks.length === 0) {
 return <p className="text-xs text-slate-400 text-center py-8">لا توجد تذاكر دعم مطابقة للفلاتر الحالية.</p>;
 }
 return (
-<div className="space-y-3">
+<div className="space-y-3 mra-stagger">
 {filteredTks.map((tk) => (
-<div key={tk.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+<div key={tk.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3 mra-card-interactive">
 <div className="flex flex-wrap items-center justify-between gap-2">
 <div className="flex flex-wrap items-center gap-2 text-xs">
 <span className="font-black text-white">{tk.studentName || 'مستخدم'}</span>
@@ -10724,7 +10746,7 @@ title="حذف الإشعار الآن"
 </div>
 </div>
 ) : (
-<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+<div key={`month-content-${currentMonth.id}`} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start mra-tab-panel-enter">
 <form
 onSubmit={(e) => handleSendPlatformNotification(e, 'parents')}
 className="lg:col-span-6 p-6 rounded-3xl bg-slate-900/95 border border-amber-500/35 space-y-4"
@@ -11097,9 +11119,9 @@ return (
 {qResults.length === 0 ? (
 <p className="text-xs text-slate-400">لا توجد درجات مسجلة لهذا الكويز بعد.</p>
 ) : (
-<div className="space-y-3">
+<div className="space-y-3 mra-stagger">
 {pgSlice('qres_' + qz.id, qResults).map((res) => (
-<div key={res.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+<div key={res.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3 mra-card-interactive">
 <div className="flex flex-wrap items-center justify-between gap-3">
 <div>
 <p className="font-extrabold text-sm">{res.studentName}</p>
@@ -12212,7 +12234,7 @@ return (
 );
 }
 return (
-<div className="space-y-3">
+<div className="space-y-3 mra-stagger">
 {searchedStudents.map((st) => {
 const logs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
 const watchedTitlesSet = new Set(
