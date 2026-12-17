@@ -5138,6 +5138,8 @@ password: ''
 });
 const [showRegPass, setShowRegPass] = useState(false);
 const [regErrors, setRegErrors] = useState({});
+const [isRegistering, setIsRegistering] = useState(false);
+const registerInFlightRef = useRef(false);
 const [pendingVerification, setPendingVerification] = useState(null);
 const [verifyCodeInput, setVerifyCodeInput] = useState('');
 const [verifyErrorMsg, setVerifyErrorMsg] = useState('');
@@ -6305,12 +6307,16 @@ setLoginError(sanitizeText(err?.message || 'حدث خطأ أثناء تسجيل 
 };
 const handleRegisterSubmit = async (e) => {
 e.preventDefault();
+if (registerInFlightRef.current || isRegistering) return;
 const rate = GlobalRateGuard.check('student-register', 3, 15000);
 if (!rate.allowed) {
 if (rate.isFlood && onTriggerFloodLock) onTriggerFloodLock(rate.waitSec);
 notify(`⏳ تم إبطاء التسجيل مؤقتاً للحماية. انتظر ${rate.waitSec} ثانية.`);
 return;
 }
+registerInFlightRef.current = true;
+setIsRegistering(true);
+try {
 const cleanName = sanitizeText(regForm.fullName, 80).trim();
 const cleanEmail = sanitizeText(regForm.email, 100).trim().toLowerCase();
 const cleanStPhone = sanitizeText(regForm.studentPhone, 15).trim();
@@ -6346,7 +6352,10 @@ window.location &&
 /^https?:\/\//i.test(window.location.href || '')
 ? window.location.origin + window.location.pathname
 : undefined;
-const { data: signUpData, error: signUpErr } = await MraLoadingBus.wrap('جارٍ إنشاء الحساب وإرسال رابط التفعيل...', () => supabaseClient.auth.signUp({
+let signUpData = null;
+let signUpErr = null;
+for (let attempt = 0; attempt < 3; attempt += 1) {
+const res = await MraLoadingBus.wrap('جارٍ إنشاء الحساب وإرسال رابط التفعيل...', () => supabaseClient.auth.signUp({
 email: cleanEmail,
 password: regForm.password,
 options: {
@@ -6359,8 +6368,35 @@ division_id: regForm.divisionId
 }
 }
 }));
+signUpData = res.data;
+signUpErr = res.error;
+if (!signUpErr) break;
+const status = Number(signUpErr.status || 0);
+const msgRaw = String(signUpErr.message || signUpErr.code || '');
+const isRateLimit = status === 429 || /rate_limit|over_email_send_rate_limit|too many requests/i.test(msgRaw);
+const isTransientNet = status >= 500 || status === 0 || /failed to fetch|network|timeout/i.test(msgRaw);
+if (isRateLimit || !isTransientNet || attempt === 2) break;
+const jitter = Math.floor(Math.random() * 400);
+await new Promise((r) => setTimeout(r, 700 * Math.pow(2, attempt) + jitter));
+}
 if (signUpErr) {
-setRegErrors({ email: `تعذر إنشاء الحساب (${sanitizeText(signUpErr.message || 'تحقق من البيانات أو إعدادات البريد في Supabase', 140)}).` });
+const status = Number(signUpErr.status || 0);
+const msgRaw = String(signUpErr.message || signUpErr.code || '');
+const isRateLimit = status === 429 || /rate_limit|over_email_send_rate_limit|too many requests/i.test(msgRaw);
+console.warn('[MRA] student signUp failed:', { status, code: signUpErr.code || '', isRateLimit });
+if (isRateLimit) {
+setRegErrors({
+email: '⏳ تم الوصول للحد المؤقت لإرسال رسائل تفعيل البريد حالياً. يرجى الانتظار عدة دقائق ثم المحاولة مرة واحدة فقط (دون ضغط متكرر)، أو التواصل مع الدعم الفني.'
+});
+} else if (/already registered|user_already_exists/i.test(msgRaw)) {
+setRegErrors({
+email: 'هذا البريد الإلكتروني مسجل بالفعل — انتقل لتبويب «تسجيل الدخول» أو استخدم «نسيت كلمة المرور».'
+});
+} else {
+setRegErrors({
+email: `تعذر إنشاء الحساب حالياً (${sanitizeText(signUpErr.message || 'تحقق من البيانات والإنترنت ثم حاول مجدداً', 120)}).`
+});
+}
 return;
 }
 authUserId = signUpData?.user?.id || null;
@@ -6415,6 +6451,10 @@ console.warn('[MRA] student_profiles sync retry failed:', retrySync?.error);
 }
 setStudent(createdStudent);
 notify('تم إنشاء حسابك وحفظ بياناتك بنجاح!');
+} finally {
+registerInFlightRef.current = false;
+setIsRegistering(false);
+}
 };
 const handleRedeemMonthCode = async (e) => {
 e.preventDefault();
@@ -7265,9 +7305,10 @@ className="absolute left-3.5 top-3.5 text-slate-400 cursor-pointer"
 </div>
 <button
 type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-extrabold text-sm shadow-lg cursor-pointer"
+disabled={isRegistering}
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-extrabold text-sm shadow-lg cursor-pointer disabled:opacity-60 disabled:cursor-wait"
 >
-إنشاء الحساب والدخول للمنصة
+{isRegistering ? 'جارٍ إنشاء الحساب بأمان...' : 'إنشاء الحساب والدخول للمنصة'}
 </button>
 </form>
 )}
@@ -8913,6 +8954,113 @@ const [isServerSearchingStudents, setIsServerSearchingStudents] = useState(false
 const [editingLecture, setEditingLecture] = useState(null);
 const [editingQuiz, setEditingQuiz] = useState(null);
 const [isSavingContentEdit, setIsSavingContentEdit] = useState(false);
+const [expandedStudentId, setExpandedStudentId] = useState(null);
+const [resultsSearchQuery, setResultsSearchQuery] = useState('');
+const [resultsDivisionFilter, setResultsDivisionFilter] = useState('all');
+const [loadingStudentDetailId, setLoadingStudentDetailId] = useState(null);
+const [studentDetailError, setStudentDetailError] = useState('');
+const [studentDetailsCache, setStudentDetailsCache] = useState({});
+const [leaderboardWeights, setLeaderboardWeights] = useState(() => {
+try {
+const raw = window.localStorage.getItem('mra_leaderboard_weights_v1');
+if (raw) {
+const parsed = JSON.parse(raw);
+return {
+quizPointsPer10Pct: Number(parsed.quizPointsPer10Pct) || 1,
+attendancePointsPerLecture: Number(parsed.attendancePointsPerLecture) || 2,
+consistencyBonus: Number(parsed.consistencyBonus) || 5
+};
+}
+} catch (_) {}
+return { quizPointsPer10Pct: 1, attendancePointsPerLecture: 2, consistencyBonus: 5 };
+});
+useEffect(() => {
+try {
+window.localStorage.setItem('mra_leaderboard_weights_v1', JSON.stringify(leaderboardWeights));
+} catch (_) {}
+}, [leaderboardWeights]);
+const fetchStudentDetailLazy = async (st, forceRefresh = false) => {
+if (!st) return;
+const stKey = String(st.id || st.email || '');
+if (!stKey) return;
+if (!forceRefresh && studentDetailsCache[stKey]) return;
+setLoadingStudentDetailId(stKey);
+setStudentDetailError('');
+try {
+let attempts = (safeAdminResults || []).filter(
+(r) =>
+(st.email && String(r.studentEmail || '').toLowerCase() === String(st.email).toLowerCase()) ||
+(st.fullName && String(r.studentName || '').trim() === String(st.fullName).trim())
+);
+let lectureLogs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
+if (supabaseClient) {
+const validUuid = typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id);
+const cleanEm = String(st.email || '').trim().toLowerCase();
+const [attRes, profRes] = await Promise.all([
+validUuid
+? supabaseClient
+.from('quiz_attempts')
+.select('id, quiz_id, division_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, failed_by_cheating, submitted_at')
+.or(cleanEm ? `student_id.eq.${st.id},student_email.ilike.${cleanEm}` : `student_id.eq.${st.id}`)
+.order('submitted_at', { ascending: false })
+.limit(100)
+: cleanEm
+? supabaseClient
+.from('quiz_attempts')
+.select('id, quiz_id, division_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, failed_by_cheating, submitted_at')
+.ilike('student_email', cleanEm)
+.order('submitted_at', { ascending: false })
+.limit(100)
+: Promise.resolve({ data: null, error: null }),
+validUuid
+? supabaseClient
+.from('student_profiles')
+.select('lecture_logs, lectures_watched, total_quiz_points')
+.eq('user_id', st.id)
+.maybeSingle()
+: Promise.resolve({ data: null, error: null })
+]);
+if (attRes?.error) {
+setStudentDetailError(`تعذر تحديث محاولات الطالب من السيرفر (${sanitizeText(attRes.error.message || '', 100)}) — يتم عرض البيانات المتاحة محلياً.`);
+} else if (Array.isArray(attRes?.data)) {
+attempts = attRes.data.map((r) => ({
+id: r.id,
+quizId: r.quiz_id,
+divisionId: r.division_id,
+studentEmail: r.student_email,
+studentName: r.student_name,
+score: Number(r.score) || 0,
+maxScore: Math.max(1, Number(r.max_score) || 30),
+timeTaken: r.time_taken || '',
+cheatingAttempts: Number(r.cheating_attempts) || 0,
+failedByCheating: Boolean(r.failed_by_cheating),
+submittedAt: r.submitted_at ? new Date(r.submitted_at).toLocaleString('ar-EG') : ''
+}));
+}
+if (!profRes?.error && profRes?.data && Array.isArray(profRes.data.lecture_logs)) {
+lectureLogs = profRes.data.lecture_logs;
+}
+}
+setStudentDetailsCache((prev) => ({
+...prev,
+[stKey]: { attempts, lectureLogs, loadedAt: new Date().toLocaleTimeString('ar-EG') }
+}));
+} catch (err) {
+setStudentDetailError(`حدث خطأ أثناء تحميل تفاصيل الطالب: ${sanitizeText(err?.message || '', 100)}`);
+} finally {
+setLoadingStudentDetailId(null);
+}
+};
+const handleToggleExpandStudent = (st) => {
+const stKey = String(st?.id || st?.email || '');
+if (!stKey) return;
+if (expandedStudentId === stKey) {
+setExpandedStudentId(null);
+return;
+}
+setExpandedStudentId(stKey);
+fetchStudentDetailLazy(st, false);
+};
 const handleServerSearchStudents = async () => {
 const q = sanitizeText(studentSearchQuery, 60).trim();
 if (!supabaseClient || q.length < 2 || isServerSearchingStudents) return;
@@ -9499,12 +9647,74 @@ const totalDivisionSubmissionsCount = (homeworkSubmissions || []).filter(
 sub.divisionId === selectedDivisionId &&
 (!sub.monthId || sub.monthId === activeMonth.id)
 ).length;
-const rankedStudents = [...divisionStudents]
-.map((st) => ({
+const rankedStudents = useMemo(() => {
+const divLecturesList = safeLectures.filter((l) => l.divisionId === selectedDivisionId);
+const totalDivLecs = divLecturesList.length;
+const qWeight = Math.max(0, Number(leaderboardWeights.quizPointsPer10Pct) || 1);
+const aWeight = Math.max(0, Number(leaderboardWeights.attendancePointsPerLecture) || 2);
+const cBonus = Math.max(0, Number(leaderboardWeights.consistencyBonus) || 5);
+return [...divisionStudents]
+.map((st) => {
+const stEmail = String(st.email || '').trim().toLowerCase();
+const stAttempts = safeAdminResults.filter(
+(r) =>
+!r.failedByCheating &&
+((stEmail && String(r.studentEmail || '').trim().toLowerCase() === stEmail) ||
+(st.fullName && String(r.studentName || '').trim() === String(st.fullName).trim()))
+);
+// Deduplicate per quizId: take best valid percentage per quiz so no quiz is counted twice
+const bestPctByQuiz = new Map();
+stAttempts.forEach((r) => {
+const qk = String(r.quizId || r.id);
+const pct = Math.max(0, Math.min(100, (Number(r.score || 0) / Math.max(1, Number(r.maxScore || 30))) * 100));
+if (!bestPctByQuiz.has(qk) || pct > bestPctByQuiz.get(qk)) {
+bestPctByQuiz.set(qk, pct);
+}
+});
+const completedQuizzesCount = bestPctByQuiz.size;
+const quizPctSum = Array.from(bestPctByQuiz.values()).reduce((acc, v) => acc + v, 0);
+const avgQuizPct = completedQuizzesCount > 0 ? Math.round(quizPctSum / completedQuizzesCount) : 0;
+const quizPoints = Number(((quizPctSum / 10) * qWeight).toFixed(1));
+// Deduplicate lecture attendance per lectureId/title using actual watch percentage
+const logs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
+const bestWatchByLec = new Map();
+logs.forEach((lg) => {
+const lk = String(lg.lectureId || lg.title || '').trim().toLowerCase();
+if (!lk) return;
+let pct = 0;
+if (typeof lg.watchedSeconds === 'number' && typeof lg.durationSeconds === 'number' && lg.durationSeconds > 0) {
+pct = Math.max(0, Math.min(100, Math.round((lg.watchedSeconds / lg.durationSeconds) * 100)));
+} else if (typeof lg.percent === 'number') {
+pct = Math.max(0, Math.min(100, Math.round(lg.percent)));
+}
+if (!bestWatchByLec.has(lk) || pct > bestWatchByLec.get(lk)) {
+bestWatchByLec.set(lk, pct);
+}
+});
+const attendedEntries = Array.from(bestWatchByLec.values()).filter((p) => p > 0);
+const attendedLecturesCount = attendedEntries.length;
+const attendancePoints = Number(
+attendedEntries.reduce((acc, p) => acc + (p / 100) * aWeight, 0).toFixed(1)
+);
+const avgAttendancePct =
+totalDivLecs > 0
+? Math.min(100, Math.round(attendedEntries.reduce((acc, p) => acc + p, 0) / totalDivLecs))
+: attendedLecturesCount > 0
+? Math.round(attendedEntries.reduce((acc, p) => acc + p, 0) / attendedLecturesCount)
+: 0;
+const earnedConsistencyBonus = totalDivLecs >= 2 && avgAttendancePct >= 80 ? cBonus : 0;
+const rankingScore = Number((quizPoints + attendancePoints + earnedConsistencyBonus).toFixed(1));
+return {
 ...st,
-rankingScore: st.lecturesWatched * 5 + st.totalQuizPoints
-}))
-.sort((a, b) => b.rankingScore - a.rankingScore);
+rankingScore,
+avgQuizPct,
+avgAttendancePct,
+completedQuizzesCount,
+attendedLecturesCount
+};
+})
+.sort((a, b) => b.rankingScore - a.rankingScore || b.avgQuizPct - a.avgQuizPct || b.avgAttendancePct - a.avgAttendancePct);
+}, [divisionStudents, safeAdminResults, safeLectures, selectedDivisionId, leaderboardWeights]);
 const handleIssueMonthlyCertificates = () => {
 const ranksLabels = ['الأول (1)', 'الثاني (2)', 'الثالث (3)'];
 const generatedBatch = [];
@@ -10572,7 +10782,8 @@ const navItems = [
 { id: 'lectures', label: 'رفع المحاضرات والواجبات', icon: Video, badge: monthLectures.length },
 { id: 'quizzes', label: 'إنشاء الكويزات', icon: FileQuestion, badge: monthQuizzes.length },
 { id: 'codes', label: 'توليد أكواد التفعيل', icon: KeyRound, badge: monthCodes.filter((c) => c.status === 'unused').length },
-{ id: 'students', label: 'سجل الطلاب وأرقام أولياء الأمور', icon: Users, badge: divisionStudents.length },
+{ id: 'students', label: 'سجل الطلاب وأرقام أولياء الأمور', icon: Users, badge: safeStudents.length },
+{ id: 'student-results', label: 'درجات ونتائج الطلاب', icon: Award, badge: safeStudents.length },
 { id: 'lecture-attendance', label: 'متابعة حضور المحاضرات', icon: Video, badge: divisionStudents.length },
 { id: 'register', label: 'إضافة طالب يدوياً', icon: UserPlus },
 { id: 'leaderboard', label: 'ترتيب الأوائل', icon: Trophy },
@@ -12560,17 +12771,16 @@ className="px-3 py-2.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 bor
 <thead>
 <tr className="border-b border-slate-800 text-slate-400">
 <th className="py-3 px-2">الكود</th>
-<th className="py-3 px-2">الاسم والبريد والمرحلة</th>
+<th className="py-3 px-2">الاسم والبريد والمرحلة والحالة</th>
 <th className="py-3 px-2">رقم الطالب</th>
 <th className="py-3 px-2">رقم ولي الأمر</th>
-<th className="py-3 px-2">حضور المحاضرات ونسبة المشاهدة</th>
-<th className="py-3 px-2">إرسال تقرير لولي الأمر</th>
+<th className="py-3 px-2">الإجراءات والتواصل</th>
 </tr>
 </thead>
 <tbody className="divide-y divide-slate-800">
 {filteredDivisionStudents.length === 0 ? (
 <tr>
-<td colSpan={6} className="py-6 px-3 text-center text-slate-400 font-bold">
+<td colSpan={5} className="py-6 px-3 text-center text-slate-400 font-bold">
 {isSyncingStudents && !studentSearchQuery ? (
 <SkeletonRows rows={4} />
 ) : studentSearchQuery ? (
@@ -12611,50 +12821,19 @@ return (
 </td>
 <td className="py-3 px-2 font-mono" dir="ltr">{st.studentPhone || '—'}</td>
 <td className="py-3 px-2 font-mono text-emerald-300" dir="ltr">{st.parentPhone || '—'}</td>
-<td className="py-3 px-2 align-top">
-{(() => {
-const logs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
-const attendedCount = Math.max(logs.length, Number(st.lecturesWatched) || 0);
-return (
-<div className="space-y-1.5 min-w-[210px] max-w-[280px]">
-<div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 font-extrabold text-[11px]">
-<Video className="w-3.5 h-3.5" />
-<span>عدد المحاضرات: {attendedCount}</span>
-</div>
-{logs.length === 0 ? (
-<p className="text-[11px] text-slate-500">لم يشاهد أي محاضرة بعد</p>
-) : (
-<div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
-{logs.map((lg, idx) => {
-const pctVal = typeof lg.percent === 'number' ? lg.percent : null;
-return (
-<div
-key={idx}
-className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
->
-<span className="text-slate-200 font-bold truncate" title={lg.title}>
-{lg.title}
-</span>
-<span
-className={`font-mono font-black shrink-0 px-1.5 py-0.5 rounded ${
-                                                    pctVal !== null && pctVal >= 80
-                                                      ? 'bg-emerald-500/20 text-emerald-300'
-                                                      : 'bg-amber-500/20 text-amber-300'
-                                                  }`}
->
-{pctVal !== null ? `${pctVal}%` : (lg.status || 'شاهدها')}
-</span>
-</div>
-);
-})}
-</div>
-)}
-</div>
-);
-})()}
-</td>
 <td className="py-3 px-2">
 <div className="flex flex-wrap items-center gap-1.5">
+<button
+type="button"
+onClick={() => {
+setActiveTab('student-results');
+setResultsDivisionFilter('all');
+handleToggleExpandStudent(st);
+}}
+className="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+>
+📊 الدرجات والحضور
+</button>
 <button
 type="button"
 disabled={unbindingStudentId === st.id}
@@ -12789,6 +12968,252 @@ className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white
 </div>
 </div>
 )}
+{activeTab === 'student-results' && (() => {
+const qRes = sanitizeText(resultsSearchQuery, 60).trim().toLowerCase();
+const resultStudentsList = safeStudents.filter((st) => {
+if (resultsDivisionFilter !== 'all' && st.divisionId !== resultsDivisionFilter) return false;
+if (!qRes) return true;
+return (
+(st.fullName || '').toLowerCase().includes(qRes) ||
+(st.email || '').toLowerCase().includes(qRes) ||
+(st.studentPhone || '').includes(qRes) ||
+(st.studentCode || '').toLowerCase().includes(qRes)
+);
+});
+return (
+<div className="p-6 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-5 mra-tab-panel-enter">
+<div className="flex flex-wrap items-center justify-between gap-3">
+<div>
+<h2 className="text-lg font-extrabold flex items-center gap-2 text-emerald-400">
+<Award className="w-5 h-5" /> درجات ونتائج الطلاب وحضور المحاضرات
+</h2>
+<p className="text-xs text-slate-400 mt-0.5">
+اضغط على اسم أي طالب لفتح جدوله التفصيلي (درجات الكويزات + سجل حضور المحاضرات بنسبة المشاهدة الفعلية) — يُفتح طالب واحد فقط في كل مرة.
+</p>
+</div>
+<div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+<select
+value={resultsDivisionFilter}
+onChange={(e) => setResultsDivisionFilter(e.target.value)}
+className="px-3 py-2 rounded-2xl bg-slate-950 border border-slate-700 text-xs font-bold text-white outline-none"
+>
+<option value="all">جميع المراحل ({safeStudents.length})</option>
+{CURRICULUM_DIVISIONS.map((div) => (
+<option key={div.id} value={div.id}>
+{div.title} {div.subtitle} ({safeStudents.filter((s) => s.divisionId === div.id).length})
+</option>
+))}
+</select>
+<input
+type="text"
+maxLength={60}
+value={resultsSearchQuery}
+onChange={(e) => setResultsSearchQuery(e.target.value)}
+placeholder="ابحث بالاسم أو الإيميل أو الكود..."
+className="flex-1 sm:w-64 px-3.5 py-2 rounded-2xl bg-slate-950 border border-cyan-500/40 text-xs text-white outline-none"
+/>
+</div>
+</div>
+<div className="overflow-x-auto">
+<table className="w-full text-right text-xs">
+<thead>
+<tr className="border-b border-slate-800 text-slate-400">
+<th className="py-3 px-3">الكود</th>
+<th className="py-3 px-3">اسم الطالب</th>
+<th className="py-3 px-3">المرحلة</th>
+<th className="py-3 px-3">التفاصيل</th>
+</tr>
+</thead>
+<tbody className="divide-y divide-slate-800">
+{resultStudentsList.length === 0 ? (
+<tr>
+<td colSpan={4} className="py-8 text-center text-slate-400 font-bold">
+لا يوجد طلاب مطابقون للبحث الحالي.
+</td>
+</tr>
+) : (
+pgSlice('student_results_' + resultsDivisionFilter, resultStudentsList).map((st) => {
+const stKey = String(st.id || st.email || '');
+const isExpanded = expandedStudentId === stKey;
+const stDivObj = CURRICULUM_DIVISIONS.find((d) => d.id === st.divisionId);
+const cached = studentDetailsCache[stKey];
+const isLoadingThis = loadingStudentDetailId === stKey;
+const stDivLectures = safeLectures.filter((l) => l.divisionId === st.divisionId);
+return (
+<React.Fragment key={stKey}>
+<tr
+onClick={() => handleToggleExpandStudent(st)}
+className={`mra-table-row cursor-pointer transition-colors ${isExpanded ? 'bg-emerald-500/10' : 'hover:bg-slate-950/70'}`}
+>
+<td className="py-3 px-3 font-mono text-cyan-400 font-bold">{st.studentCode || '—'}</td>
+<td className="py-3 px-3">
+<div className="font-extrabold text-white">{st.fullName || 'طالب'}</div>
+{st.email && <div className="text-[11px] font-mono text-slate-400" dir="ltr">{st.email}</div>}
+</td>
+<td className="py-3 px-3 text-slate-300 font-bold">
+{stDivObj ? `${stDivObj.title} ${stDivObj.subtitle}` : (st.divisionId || '—')}
+</td>
+<td className="py-3 px-3">
+<span className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl font-extrabold text-[11px] ${isExpanded ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-cyan-300'}`}>
+{isExpanded ? '▲ إغلاق الجدول' : '▼ عرض الدرجات والحضور'}
+</span>
+</td>
+</tr>
+{isExpanded && (
+<tr>
+<td colSpan={4} className="p-0 bg-slate-950/95">
+<div className="p-5 border-y border-emerald-500/35 space-y-5 mra-tab-panel-enter">
+<div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+<div>
+<h3 className="text-base font-black text-emerald-400">
+ملف الدرجات والحضور: {st.fullName}
+</h3>
+<p className="text-[11px] text-slate-400">
+كود: {st.studentCode || '—'} • {stDivObj ? `${stDivObj.title} ${stDivObj.subtitle}` : ''} {cached?.loadedAt ? `• آخر تحديث: ${cached.loadedAt}` : ''}
+</p>
+</div>
+<button
+type="button"
+disabled={isLoadingThis}
+onClick={(e) => {
+e.stopPropagation();
+fetchStudentDetailLazy(st, true);
+}}
+className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+>
+{isLoadingThis ? 'جارٍ التحميل...' : '↻ تحديث بيانات الطالب'}
+</button>
+</div>
+{studentDetailError && (
+<div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[11px] font-bold">
+⚠️ {studentDetailError}
+</div>
+)}
+{isLoadingThis && !cached ? (
+<SkeletonRows rows={3} />
+) : (
+<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+{/* القسم 1: درجات الكويزات والاختبارات */}
+<div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+<h4 className="font-extrabold text-sm text-cyan-300 flex items-center gap-2">
+<Award className="w-4 h-4" /> درجات الكويزات والاختبارات ({(cached?.attempts || []).length})
+</h4>
+{(!cached || cached.attempts.length === 0) ? (
+<p className="text-xs text-slate-400 py-4 text-center">لم يؤدِّ الطالب أي اختبار أو كويز بعد.</p>
+) : (
+<div className="overflow-x-auto">
+<table className="w-full text-right text-[11px]">
+<thead>
+<tr className="border-b border-slate-800 text-slate-400">
+<th className="py-2 px-2">الاختبار</th>
+<th className="py-2 px-2">الدرجة</th>
+<th className="py-2 px-2">النهائية</th>
+<th className="py-2 px-2">النسبة</th>
+<th className="py-2 px-2">الحالة</th>
+</tr>
+</thead>
+<tbody className="divide-y divide-slate-800/70">
+{cached.attempts.map((att) => {
+const qObj = safeQuizzes.find((q) => q.id === att.quizId);
+const pct = Math.round((Number(att.score || 0) / Math.max(1, Number(att.maxScore || 30))) * 100);
+return (
+<tr key={att.id}>
+<td className="py-2 px-2 font-bold text-white">
+<div>{qObj ? qObj.title : (att.quizId || 'كويز')}</div>
+{att.submittedAt && <div className="text-[10px] text-slate-500 font-mono">{att.submittedAt}</div>}
+</td>
+<td className="py-2 px-2 font-mono font-black text-emerald-400">{att.score}</td>
+<td className="py-2 px-2 font-mono text-slate-300">{att.maxScore}</td>
+<td className="py-2 px-2 font-mono font-bold text-cyan-300">{pct}%</td>
+<td className="py-2 px-2">
+<span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${att.failedByCheating ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
+{att.failedByCheating ? 'ملغى (غش)' : 'معتمد ✓'}
+</span>
+</td>
+</tr>
+);
+})}
+</tbody>
+</table>
+</div>
+)}
+</div>
+{/* القسم 2: سجل حضور المحاضرات */}
+<div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+<h4 className="font-extrabold text-sm text-emerald-400 flex items-center gap-2">
+<Video className="w-4 h-4" /> سجل حضور المحاضرات ({stDivLectures.length})
+</h4>
+{stDivLectures.length === 0 ? (
+<p className="text-xs text-slate-400 py-4 text-center">لا توجد محاضرات منشورة في مرحلة هذا الطالب بعد.</p>
+) : (
+<div className="overflow-x-auto max-h-72 overflow-y-auto">
+<table className="w-full text-right text-[11px]">
+<thead>
+<tr className="border-b border-slate-800 text-slate-400">
+<th className="py-2 px-2">المحاضرة</th>
+<th className="py-2 px-2">الحالة</th>
+<th className="py-2 px-2">نسبة الحضور الفعلية</th>
+</tr>
+</thead>
+<tbody className="divide-y divide-slate-800/70">
+{stDivLectures.map((lec) => {
+const logs = cached?.lectureLogs || (Array.isArray(st.lectureLogs) ? st.lectureLogs : []);
+const matchLog = logs.find(
+(lg) =>
+(lg.lectureId && String(lg.lectureId) === String(lec.id)) ||
+(lg.title && String(lg.title).trim().toLowerCase() === String(lec.title || '').trim().toLowerCase())
+);
+let realPct = 0;
+if (matchLog) {
+if (typeof matchLog.watchedSeconds === 'number' && typeof matchLog.durationSeconds === 'number' && matchLog.durationSeconds > 0) {
+realPct = Math.max(0, Math.min(100, Math.round((matchLog.watchedSeconds / matchLog.durationSeconds) * 100)));
+} else if (typeof matchLog.percent === 'number') {
+realPct = Math.max(0, Math.min(100, Math.round(matchLog.percent)));
+}
+}
+const attended = realPct > 0;
+return (
+<tr key={lec.id}>
+<td className="py-2 px-2 font-bold text-white">
+<div>{lec.title}</div>
+{lec.createdAt && <div className="text-[10px] text-slate-500">{lec.createdAt}</div>}
+</td>
+<td className="py-2 px-2">
+<span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${attended ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}`}>
+{attended ? 'حضر' : 'لم يحضر'}
+</span>
+</td>
+<td className="py-2 px-2 min-w-[110px]">
+<div className="flex items-center gap-2">
+<div className="flex-1"><AnimatedProgressBar percent={realPct} heightClass="h-1.5" /></div>
+<span className="font-mono font-black text-cyan-300 w-9 text-left">{realPct}%</span>
+</div>
+</td>
+</tr>
+);
+})}
+</tbody>
+</table>
+</div>
+)}
+</div>
+</div>
+)}
+</div>
+</td>
+</tr>
+)}
+</React.Fragment>
+);
+})
+)}
+</tbody>
+</table>
+{pgMore('student_results_' + resultsDivisionFilter, resultStudentsList)}
+</div>
+</div>
+);
+})()}
 {activeTab === 'lecture-attendance' && (
 <div className="p-6 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-5">
 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -12954,20 +13379,88 @@ className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text
 </div>
 )}
 {activeTab === 'leaderboard' && (
-<div className="p-6 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-4">
-<h2 className="text-lg font-extrabold">ترتيب أوائل ({currentDivision.title})</h2>
+<div className="p-6 rounded-3xl bg-slate-900/95 border border-slate-800 space-y-5 mra-tab-panel-enter">
+<div className="flex flex-wrap items-center justify-between gap-3">
+<div>
+<h2 className="text-lg font-extrabold flex items-center gap-2 text-amber-400">
+<Trophy className="w-5 h-5" /> ترتيب الأوائل — ({currentDivision.title})
+</h2>
+<p className="text-xs text-slate-400">
+ترتيب تلقائي عادل مبني على النسبة المئوية للدرجات + نسبة الحضور الفعلية (بدون احتساب أي اختبار أو محاضرة مرتين).
+</p>
+</div>
+<div className="flex flex-wrap items-center gap-2 text-[11px] bg-slate-950 border border-slate-800 rounded-2xl p-2.5">
+<label className="flex items-center gap-1 text-slate-300">
+<span>نقاط/10% كويز:</span>
+<input type="number" min="0" max="10" step="0.5" value={leaderboardWeights.quizPointsPer10Pct} onChange={(e) => setLeaderboardWeights((w) => ({ ...w, quizPointsPer10Pct: Number(e.target.value) || 0 }))} className="w-12 px-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-center font-mono text-emerald-300" />
+</label>
+<label className="flex items-center gap-1 text-slate-300">
+<span>نقاط/محاضرة:</span>
+<input type="number" min="0" max="20" step="0.5" value={leaderboardWeights.attendancePointsPerLecture} onChange={(e) => setLeaderboardWeights((w) => ({ ...w, attendancePointsPerLecture: Number(e.target.value) || 0 }))} className="w-12 px-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-center font-mono text-cyan-300" />
+</label>
+<label className="flex items-center gap-1 text-slate-300">
+<span>بونص استمرارية:</span>
+<input type="number" min="0" max="30" step="1" value={leaderboardWeights.consistencyBonus} onChange={(e) => setLeaderboardWeights((w) => ({ ...w, consistencyBonus: Number(e.target.value) || 0 }))} className="w-12 px-1.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-center font-mono text-amber-300" />
+</label>
+</div>
+</div>
 {rankedStudents.length === 0 ? (
 <p className="text-xs text-slate-400 text-center py-6">لا يوجد طلاب مسجلون في هذا الصف الدراسي بعد.</p>
 ) : (
-<div className="space-y-2.5">
-{pgSlice('ranked', rankedStudents).map((st, idx) => (
-<div key={st.id} className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-<span className="font-extrabold text-sm">
-#{idx + 1} — {st.fullName}
-</span>
-<span className="font-mono font-black text-emerald-400 text-xs">{st.rankingScore} نقطة</span>
+<div className="space-y-5">
+{/* المراكز الثلاثة الأولى */}
+<div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 mra-stagger">
+{rankedStudents.slice(0, 3).map((st, idx) => {
+const medals = ['🥇 المركز الأول', '🥈 المركز الثاني', '🥉 المركز الثالث'];
+const styles = [
+'bg-gradient-to-br from-amber-500/20 to-slate-950 border-amber-400/50',
+'bg-gradient-to-br from-slate-400/15 to-slate-950 border-slate-400/40',
+'bg-gradient-to-br from-orange-500/15 to-slate-950 border-orange-400/40'
+];
+return (
+<div key={st.id} className={`p-4 rounded-2xl border space-y-2 mra-kpi-card ${styles[idx]}`}>
+<span className="text-xs font-black text-amber-300 block">{medals[idx]}</span>
+<div className="font-black text-base text-white truncate">{st.fullName}</div>
+<div className="text-xl font-black font-mono text-emerald-400">
+<AnimatedNumber value={Math.round(st.rankingScore)} /> <span className="text-xs font-normal text-slate-300">نقطة</span>
 </div>
+<div className="flex flex-wrap gap-2 text-[10px] text-slate-300 font-bold">
+<span>الدرجات: {st.avgQuizPct}% ({st.completedQuizzesCount} كويز)</span>
+<span>• الحضور: {st.avgAttendancePct}% ({st.attendedLecturesCount} محاضرة)</span>
+</div>
+</div>
+);
+})}
+</div>
+{/* الجدول الكامل المرتب */}
+<div className="overflow-x-auto">
+<table className="w-full text-right text-xs">
+<thead>
+<tr className="border-b border-slate-800 text-slate-400">
+<th className="py-2.5 px-2">الترتيب</th>
+<th className="py-2.5 px-2">اسم الطالب</th>
+<th className="py-2.5 px-2">النقاط</th>
+<th className="py-2.5 px-2">نسبة الدرجات</th>
+<th className="py-2.5 px-2">نسبة الحضور</th>
+<th className="py-2.5 px-2">الاختبارات</th>
+<th className="py-2.5 px-2">المحاضرات</th>
+</tr>
+</thead>
+<tbody className="divide-y divide-slate-800">
+{pgSlice('ranked', rankedStudents).map((st, idx) => (
+<tr key={st.id} className="mra-table-row hover:bg-slate-950/60">
+<td className="py-2.5 px-2 font-mono font-black text-amber-400">#{idx + 1}</td>
+<td className="py-2.5 px-2 font-extrabold text-white">{st.fullName}</td>
+<td className="py-2.5 px-2 font-mono font-black text-emerald-400">{st.rankingScore}</td>
+<td className="py-2.5 px-2 font-mono text-cyan-300">{st.avgQuizPct}%</td>
+<td className="py-2.5 px-2 font-mono text-emerald-300">{st.avgAttendancePct}%</td>
+<td className="py-2.5 px-2 font-mono text-slate-300">{st.completedQuizzesCount}</td>
+<td className="py-2.5 px-2 font-mono text-slate-300">{st.attendedLecturesCount}</td>
+</tr>
 ))}
+</tbody>
+</table>
+</div>
 {pgMore('ranked', rankedStudents)}
 </div>
 )}
@@ -14335,4 +14828,3 @@ clearInterval(retryTimer);
     })();
   </script></body>
 </html>
-
