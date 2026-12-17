@@ -651,6 +651,36 @@ const TEACHER_ONLY_STORE_KEYS = [
 const CLOUD_REQUIRED = isSupabaseConfigured;
 const CLOUD_UNAVAILABLE_MSG = 'تعذر الاتصال بخدمة الحسابات الآمنة. تحقق من الإنترنت ثم أعد تحميل الصفحة.';
 const GENERIC_AUTH_ERROR = 'بيانات الدخول غير صحيحة، أو الحساب يحتاج تفعيل الإيميل.';
+function mraMapAuthErrorToArabic(err, fallback = GENERIC_AUTH_ERROR) {
+const status = Number(err?.status || 0);
+const raw = String(err?.message || err?.code || err || '').toLowerCase();
+if (!raw && status === 0) return fallback;
+if (status === 429 || /over_email_send_rate_limit|rate_limit|too many requests|for security purposes/i.test(raw)) {
+return '⏳ تم الوصول للحد المؤقت لطلبات البريد حالياً. يرجى الانتظار عدة دقائق ثم المحاولة مرة واحدة فقط.';
+}
+if (/email not confirmed|email_not_confirmed/i.test(raw)) {
+return '⛔ يجب تفعيل بريدك الإلكتروني أولاً عبر الضغط على رابط التفعيل المرسل إلى إيميلك قبل تسجيل الدخول.';
+}
+if (/invalid login credentials|invalid_credentials|invalid grant/i.test(raw)) {
+return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+}
+if (/otp_expired|token has expired|expired|access_denied|invalid_token/i.test(raw)) {
+return 'انتهت صلاحية الرابط أو تم استخدامه مسبقاً. يمكنك طلب رابط جديد الآن.';
+}
+if (/same_password|different from the old password|should be different/i.test(raw)) {
+return 'كلمة المرور الجديدة يجب أن تكون مختلفة عن كلمة المرور السابقة.';
+}
+if (/weak_password|password should be|at least 6|at least 8/i.test(raw)) {
+return 'كلمة المرور ضعيفة. يرجى استخدام 8 أحرف على الأقل تحتوي على حروف وأرقام.';
+}
+if (/already registered|user_already_exists|email_exists/i.test(raw)) {
+return 'هذا البريد الإلكتروني مسجل بالفعل. يمكنك تسجيل الدخول أو استعادة كلمة المرور.';
+}
+if (/failed to fetch|network|timeout|load failed|err_internet/i.test(raw)) {
+return 'تعذر الاتصال بالخادم حالياً. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
+}
+return fallback;
+}
 const GlobalRateGuard = (() => {
 const actionTimestamps = {};
 let globalBurstTimestamps = [];
@@ -5059,7 +5089,11 @@ onTriggerFloodLock,
 onBackToRoleSelect,
 lang: externalLang,
 setLang: externalSetLang,
-previewStudent = null
+previewStudent = null,
+initialAuthRecovery = false,
+onClearAuthRecovery = null,
+initialAuthBanner = null,
+onClearAuthBanner = null
 }) {
 const [darkMode, setDarkMode] = useState(true);
 const [internalLang, setInternalLang] = useState('ar');
@@ -5095,29 +5129,129 @@ return 'FP-DEVICE01-EG';
 }
 });
 const [student, setStudent] = useState(() => previewStudent || null);
-const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState(false);
+const [isPasswordRecoveryMode, setIsPasswordRecoveryMode] = useState(() => Boolean(initialAuthRecovery));
 const [recoveryNewPass, setRecoveryNewPass] = useState('');
 const [recoveryConfirmPass, setRecoveryConfirmPass] = useState('');
 const [recoveryErrorMsg, setRecoveryErrorMsg] = useState('');
 const [isSavingRecoveryPass, setIsSavingRecoveryPass] = useState(false);
+const [isLoggingIn, setIsLoggingIn] = useState(false);
+const loginInFlightRef = useRef(false);
+const [loginNeedsEmailConfirm, setLoginNeedsEmailConfirm] = useState(false);
+const [resendCooldownSec, setResendCooldownSec] = useState(0);
+const [isResendingLink, setIsResendingLink] = useState(false);
+const [resetCooldownSec, setResetCooldownSec] = useState(0);
+const [isSendingReset, setIsSendingReset] = useState(false);
 useEffect(() => {
-if (!supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.onAuthStateChange !== 'function') return undefined;
+if (initialAuthRecovery) setIsPasswordRecoveryMode(true);
+}, [initialAuthRecovery]);
+useEffect(() => {
+if (resendCooldownSec <= 0) return undefined;
+const tId = setInterval(() => setResendCooldownSec((s) => (s > 0 ? s - 1 : 0)), 1000);
+return () => clearInterval(tId);
+}, [resendCooldownSec]);
+useEffect(() => {
+if (resetCooldownSec <= 0) return undefined;
+const tId = setInterval(() => setResetCooldownSec((s) => (s > 0 ? s - 1 : 0)), 1000);
+return () => clearInterval(tId);
+}, [resetCooldownSec]);
+useEffect(() => {
+if (!supabaseClient || !supabaseClient.auth) return undefined;
 try {
 const hashOrSearch = String((window.location?.hash || '') + (window.location?.search || ''));
-if (hashOrSearch.includes('type=recovery')) {
+if (hashOrSearch.includes('type=recovery') || hashOrSearch.includes('auth_flow=recovery')) {
 setIsPasswordRecoveryMode(true);
 }
 } catch (_) {}
-const sub = supabaseClient.auth.onAuthStateChange((event) => {
+const unsub = MraAuthHub.subscribe((event) => {
 if (event === 'PASSWORD_RECOVERY') {
 setIsPasswordRecoveryMode(true);
 setRecoveryErrorMsg('');
 }
 });
 return () => {
-try { sub?.data?.subscription?.unsubscribe?.(); } catch (_) {}
+try { unsub(); } catch (_) {}
 };
 }, []);
+useEffect(() => {
+if (previewStudent || student || isPasswordRecoveryMode || initialAuthRecovery || !supabaseClient) return undefined;
+let alive = true;
+(async () => {
+try {
+const verifiedUser = await getVerifiedSessionUser();
+if (!alive || !verifiedUser) return;
+if (getVerifiedRole(verifiedUser) === 'teacher') return;
+if (!verifiedUser.email_confirmed_at) return;
+const userEmail = String(verifiedUser.email || '').trim().toLowerCase();
+if (!userEmail) return;
+let existing = null;
+try {
+const { data: mine, error: mineErr } = await withTimeoutGuard(supabaseClient.rpc('my_student_rpc'), 8000, 'timeout');
+if (!mineErr && mine && typeof mine === 'object' && !Array.isArray(mine) && mine.email) {
+existing = mine;
+}
+} catch (_) {}
+if (!existing && verifiedUser.id) {
+try {
+const [{ data: spRow }, { data: subRows }] = await Promise.all([
+supabaseClient
+.from('student_profiles')
+.select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs, updated_at')
+.eq('user_id', verifiedUser.id)
+.maybeSingle(),
+supabaseClient
+.from('student_month_subscriptions')
+.select('month_id')
+.eq('student_email', userEmail)
+]);
+if (spRow && spRow.email) {
+existing = {
+id: spRow.user_id,
+fullName: spRow.full_name,
+email: spRow.email,
+studentPhone: spRow.student_phone,
+parentPhone: spRow.parent_phone,
+divisionId: spRow.division_id || 'div-1',
+studentCode: spRow.student_code,
+boundDevice: spRow.bound_device,
+lecturesWatched: spRow.lectures_watched || 0,
+totalQuizPoints: spRow.total_quiz_points || 0,
+lectureLogs: Array.isArray(spRow.lecture_logs) ? spRow.lecture_logs : [],
+subscribedMonths: Array.isArray(subRows) ? subRows.map((r) => r.month_id).filter(Boolean) : []
+};
+}
+} catch (_) {}
+}
+if (!alive) return;
+const meta = verifiedUser.user_metadata || {};
+const restored = existing
+? {
+...existing,
+id: existing.id || verifiedUser.id,
+role: 'student',
+email: existing.email || userEmail,
+subscribedMonths: Array.isArray(existing.subscribedMonths) ? existing.subscribedMonths : []
+}
+: {
+id: verifiedUser.id,
+role: 'student',
+studentCode: `MRA-${String(verifiedUser.id || '').slice(0, 6).toUpperCase()}`,
+fullName: sanitizeText(meta.full_name || userEmail.split('@')[0] || 'طالب المنصة', 80),
+email: userEmail,
+studentPhone: sanitizeText(meta.student_phone || '', 15),
+parentPhone: sanitizeText(meta.parent_phone || '', 15),
+divisionId: sanitizeText(meta.division_id || 'div-1', 24) || 'div-1',
+subscribedMonths: [],
+boundDevice: deviceFingerprint,
+lecturesWatched: 0,
+totalQuizPoints: 0,
+lectureLogs: []
+};
+if (restored.boundDevice && restored.boundDevice !== deviceFingerprint) return;
+setStudent(restored);
+} catch (_) {}
+})();
+return () => { alive = false; };
+}, [previewStudent, isPasswordRecoveryMode, initialAuthRecovery]);
 useEffect(() => {
 if (previewStudent) {
 setStudent(previewStudent);
@@ -6095,6 +6229,7 @@ new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))
 ]);
 const handleLoginSubmit = async (e) => {
 e.preventDefault();
+if (loginInFlightRef.current || isLoggingIn) return;
 const rate = GlobalRateGuard.check('student-login', 5, 10000);
 if (!rate.allowed) {
 if (rate.isFlood && onTriggerFloodLock) onTriggerFloodLock(rate.waitSec);
@@ -6102,6 +6237,7 @@ setLoginError(`تم تقييد محاولات الدخول مؤقتاً. انت�
 return;
 }
 setLoginError('');
+setLoginNeedsEmailConfirm(false);
 const cleanEmail = sanitizeText(loginEmail, 100).trim().toLowerCase();
 if (!cleanEmail || !loginPassword.trim()) {
 setLoginError('يرجى إدخال الإيميل الشخصي وكلمة المرور.');
@@ -6111,6 +6247,8 @@ if (CLOUD_REQUIRED && !supabaseClient) {
 setLoginError(CLOUD_UNAVAILABLE_MSG);
 return;
 }
+loginInFlightRef.current = true;
+setIsLoggingIn(true);
 let authUser = null;
 try {
 if (supabaseClient) {
@@ -6127,7 +6265,9 @@ password: loginPassword
 )
 );
 if (authErr) {
-setLoginError(authErr.message ? `${GENERIC_AUTH_ERROR} (${sanitizeText(authErr.message, 120)})` : GENERIC_AUTH_ERROR);
+const isUnconfirmed = /email not confirmed|email_not_confirmed/i.test(String(authErr.message || authErr.code || ''));
+if (isUnconfirmed) setLoginNeedsEmailConfirm(true);
+setLoginError(mraMapAuthErrorToArabic(authErr, GENERIC_AUTH_ERROR));
 return;
 }
 if (authData?.user) {
@@ -6140,6 +6280,7 @@ return;
 }
 if (supabaseClient && authUser && !authUser.email_confirmed_at) {
 try { await supabaseClient.auth.signOut(); } catch (_) {}
+setLoginNeedsEmailConfirm(true);
 setLoginError('⛔ يجب تفعيل بريدك الإلكتروني أولاً عبر الضغط على رابط التفعيل المرسل إلى إيميلك قبل الدخول.');
 return;
 }
@@ -6299,10 +6440,14 @@ await supabaseClient.auth.signOut({ scope: 'others' }).catch(() => {});
 } catch (_) {}
 }
 await syncStudentProfileImmediately(hydratedStudent).catch((e) => console.warn('[MRA] profile sync warn:', e?.message || e));
+setLoginPassword('');
 setStudent(hydratedStudent);
 notify('أهلاً بك في منصة Mr.A Elqweay!');
 } catch (err) {
-setLoginError(sanitizeText(err?.message || 'حدث خطأ أثناء تسجيل الدخول، حاول مرة أخرى.', 180));
+setLoginError(mraMapAuthErrorToArabic(err, 'حدث خطأ أثناء تسجيل الدخول، حاول مرة أخرى.'));
+} finally {
+loginInFlightRef.current = false;
+setIsLoggingIn(false);
 }
 };
 const handleRegisterSubmit = async (e) => {
@@ -6458,7 +6603,8 @@ setIsRegistering(false);
 };
 const handleRedeemMonthCode = async (e) => {
 e.preventDefault();
-if (!voucherModalMonth) return;
+if (!voucherModalMonth || isRedeemingCode) return;
+const UNIFIED_INVALID_VOUCHER_MSG = 'الكود غير صالح';
 const rate = GlobalRateGuard.check('voucher-redeem', 5, 12000);
 if (!rate.allowed) {
 if (rate.isFlood && onTriggerFloodLock) onTriggerFloodLock(rate.waitSec);
@@ -6467,15 +6613,15 @@ return;
 }
 const code = mraNormalizeVoucherCode(voucherInput);
 if (!code) {
-setVoucherFeedback({ type: 'error', text: 'يرجى إدخال كود التفعيل.' });
+setVoucherFeedback({ type: 'error', text: UNIFIED_INVALID_VOUCHER_MSG });
 return;
 }
 if (burnedCodes.includes(code)) {
-setVoucherFeedback({ type: 'error', text: 'هذا الكود تم استخدامه مسبقاً!' });
+setVoucherFeedback({ type: 'error', text: UNIFIED_INVALID_VOUCHER_MSG });
 return;
 }
-const targetDivisionId = voucherModalMonth.divisionId || student?.divisionId;
-const targetMonthId = voucherModalMonth.id;
+const targetDivisionId = String(voucherModalMonth.divisionId || student?.divisionId || '').trim();
+const targetMonthId = String(voucherModalMonth.id || '').trim();
 const nowIso = new Date().toISOString();
 const nowLabel = new Date().toLocaleString('ar-EG');
 const applyRedeemSuccess = (msgText) => {
@@ -6483,7 +6629,7 @@ setBurnedCodes((prev) => Array.from(new Set([...prev, code])));
 if (setVoucherCodes) {
 setVoucherCodes((prev) =>
 prev.map((vc) =>
-vc.code.toUpperCase() === code
+mraNormalizeVoucherCode(vc.code) === code
 ? {
 ...vc,
 status: 'used',
@@ -6523,7 +6669,6 @@ setVoucherFeedback({ type: '', text: '' });
 }, 1100);
 };
 if (supabaseClient) {
-if (isRedeemingCode) return;
 setIsRedeemingCode(true);
 try {
 let rpcData = null;
@@ -6549,8 +6694,8 @@ rpcData = primaryRpc.data;
 rpcErr = primaryRpc.error;
 }
 if (rpcErr) {
-console.warn('[MRA] voucher redeem error:', rpcErr.message || rpcErr);
-setVoucherFeedback({ type: 'error', text: 'تعذر التحقق من الكود الآن. حاول مرة أخرى بعد قليل.' });
+console.warn('[MRA] voucher redeem rpc error:', rpcErr.code || 'rpc_error');
+setVoucherFeedback({ type: 'error', text: 'تعذر التحقق من الكود الآن. تحقق من الإنترنت وحاول مرة أخرى.' });
 return;
 }
 if (rpcData && rpcData.ok === true) {
@@ -6558,19 +6703,21 @@ applyRedeemSuccess(rpcData.message || `تم تفعيل (${voucherModalMonth.name
 return;
 }
 if (rpcData && rpcData.ok === false) {
+const rawErr = String(rpcData.error || rpcData.message || '');
+const isAlreadySubscribed = /مشترك بالفعل/i.test(rawErr);
 setVoucherFeedback({
 type: 'error',
-text: rpcData.error || rpcData.message || 'الكود غير صحيح أو غير مخصص لهذا الشهر.'
+text: isAlreadySubscribed ? 'أنت مشترك بالفعل في هذا الشهر.' : UNIFIED_INVALID_VOUCHER_MSG
 });
 return;
 }
 setVoucherFeedback({
 type: 'error',
-text: 'استجابة غير متوقعة من السيرفر أثناء تفعيل الكود. تحقق من الإنترنت وحاول مرة أخرى.'
+text: 'تعذر التحقق من الكود الآن. تحقق من الإنترنت وحاول مرة أخرى.'
 });
 return;
 } catch (err) {
-console.warn('[MRA] voucher redeem exception:', err?.message || err);
+console.warn('[MRA] voucher redeem exception:', err?.name || 'network_error');
 setVoucherFeedback({ type: 'error', text: 'تعذر الاتصال بالسيرفر للتحقق من الكود، حاول مرة أخرى.' });
 return;
 } finally {
@@ -6580,22 +6727,17 @@ return;
 }
 const matchedGenerated = (voucherCodes || []).find(
 (vc) =>
-vc.code.toUpperCase() === code &&
+mraNormalizeVoucherCode(vc.code) === code &&
 vc.status === 'unused' &&
-vc.divisionId === targetDivisionId &&
-vc.monthId === targetMonthId
+String(vc.divisionId || '').trim() === targetDivisionId &&
+String(vc.monthId || '').trim() === targetMonthId
 );
 if (matchedGenerated) {
 applyRedeemSuccess(`تم تفعيل (${voucherModalMonth.name}) بنجاح!`);
-setVoucherInput('');
-setTimeout(() => {
-setVoucherModalMonth(null);
-setVoucherFeedback({ type: '', text: '' });
-}, 1100);
 } else {
 setVoucherFeedback({
 type: 'error',
-text: 'الكود غير صحيح، مستخدم مسبقاً، أو غير مخصص لهذا الشهر والمرحلة الدراسية.'
+text: UNIFIED_INVALID_VOUCHER_MSG
 });
 }
 };
@@ -6775,32 +6917,46 @@ className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-6
 {supabaseClient && (
 <button
 type="button"
-disabled={resendLinkUsed}
+disabled={isResendingLink || resendCooldownSec > 0}
 onClick={async () => {
-if (resendLinkUsed) return;
-setResendLinkUsed(true);
+if (isResendingLink || resendCooldownSec > 0) return;
+setIsResendingLink(true);
+setVerifyErrorMsg('');
 try {
+const resendRedirect =
+typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.href || '')
+? window.location.origin + window.location.pathname
+: undefined;
 const { error: resendErr } = await supabaseClient.auth.resend({
 type: 'signup',
-email: pendingVerification.email
+email: pendingVerification.email,
+options: resendRedirect ? { emailRedirectTo: resendRedirect } : undefined
 });
 if (resendErr) {
-setVerifyErrorMsg('⚠️ تعذر إعادة إرسال الرابط الآن، ولن تتاح محاولة إعادة إرسال أخرى.');
+setVerifyErrorMsg(mraMapAuthErrorToArabic(resendErr, '⚠️ تعذر إعادة إرسال الرابط الآن. حاول بعد دقيقة وتفقد مجلد Spam.'));
+setResendCooldownSec(60);
 } else {
 setVerifyErrorMsg('');
-notify('📩 تم إعادة إرسال الرابط مرة واحدة إلى الجيميل — ولم يعد متاحاً إرساله مرة أخرى.');
+setResendCooldownSec(60);
+notify('📩 تم إعادة إرسال رابط التفعيل إلى بريدك الإلكتروني — تفقد البريد الوارد و Spam.');
 }
-} catch (_) {
-setVerifyErrorMsg('⚠️ تعذر إعادة إرسال الرابط الآن، ولن تتاح محاولة إعادة إرسال أخرى.');
+} catch (err) {
+setVerifyErrorMsg(mraMapAuthErrorToArabic(err, '⚠️ تعذر الاتصال بالخادم لإعادة إرسال الرابط.'));
+} finally {
+setIsResendingLink(false);
 }
 }}
 className={`w-full py-2.5 rounded-2xl border font-extrabold text-xs transition-all ${
-  resendLinkUsed
-    ? 'bg-slate-800/70 border-slate-700 text-slate-500 cursor-not-allowed'
+  isResendingLink || resendCooldownSec > 0
+    ? 'bg-slate-800/70 border-slate-700 text-slate-400 cursor-not-allowed'
     : 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/35 text-cyan-300 cursor-pointer'
 }`}
 >
-{resendLinkUsed ? 'تم استخدام إعادة إرسال الرابط (لا توجد مرات أخرى)' : 'إعادة إرسال الرابط'}
+{isResendingLink
+  ? 'جارٍ إعادة إرسال رابط التفعيل...'
+  : resendCooldownSec > 0
+  ? `يمكنك إعادة الإرسال بعد ${resendCooldownSec} ثانية`
+  : 'إعادة إرسال رابط التفعيل'}
 </button>
 )}
 <button
@@ -6843,15 +6999,16 @@ supabaseClient.auth.updateUser({ password: recoveryNewPass }),
 )
 );
 if (updErr) {
-setRecoveryErrorMsg(sanitizeText(updErr.message || 'تعذر حفظ كلمة المرور الجديدة، تأكد من صلاحية الرابط.', 180));
+setRecoveryErrorMsg(mraMapAuthErrorToArabic(updErr, 'تعذر حفظ كلمة المرور الجديدة، قد تكون صلاحية الرابط قد انتهت — اطلب رابط استعادة جديد.'));
 return;
 }
 setRecoveryNewPass('');
 setRecoveryConfirmPass('');
 setIsPasswordRecoveryMode(false);
+if (onClearAuthRecovery) onClearAuthRecovery();
 try {
 if (window.history && typeof window.history.replaceState === 'function') {
-window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+window.history.replaceState({}, document.title, window.location.pathname);
 }
 } catch (_) {}
 try { await supabaseClient.auth.signOut(); } catch (_) {}
@@ -6859,7 +7016,7 @@ setAuthTab('login');
 setLoginError('');
 notify('✅ تم حفظ كلمة المرور الجديدة وإلغاء القديمة بنجاح! سجل دخولك الآن بالرمز الجديد.');
 } catch (err) {
-setRecoveryErrorMsg(sanitizeText(err?.message || 'حدث خطأ أثناء حفظ كلمة المرور الجديدة.', 180));
+setRecoveryErrorMsg(mraMapAuthErrorToArabic(err, 'حدث خطأ أثناء حفظ كلمة المرور الجديدة.'));
 } finally {
 setIsSavingRecoveryPass(false);
 }
@@ -6919,6 +7076,7 @@ className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-6
 type="button"
 onClick={() => {
 setIsPasswordRecoveryMode(false);
+if (onClearAuthRecovery) onClearAuthRecovery();
 setRecoveryNewPass('');
 setRecoveryConfirmPass('');
 setRecoveryErrorMsg('');
@@ -7077,9 +7235,64 @@ className={`py-3 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer ${
 <h3 className="text-lg font-extrabold">{t.loginTab}</h3>
 <p className="text-xs text-slate-400">ادخل بإيميلك الشخصي وكلمة المرور</p>
 </div>
+{initialAuthBanner && initialAuthBanner.text && (
+<div className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+initialAuthBanner.type === 'success'
+? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+: initialAuthBanner.type === 'error'
+? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+}`}>
+<span>{initialAuthBanner.text}</span>
+{onClearAuthBanner && (
+<button type="button" onClick={onClearAuthBanner} className="text-slate-400 hover:text-white shrink-0 cursor-pointer">
+<X className="w-3.5 h-3.5" />
+</button>
+)}
+</div>
+)}
 {loginError && (
-<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-bold">
-{loginError}
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-bold space-y-2">
+<div>{loginError}</div>
+{loginNeedsEmailConfirm && supabaseClient && (
+<button
+type="button"
+disabled={isResendingLink || resendCooldownSec > 0}
+onClick={async () => {
+const targetMail = sanitizeText(loginEmail, 100).trim().toLowerCase();
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetMail) || isResendingLink || resendCooldownSec > 0) return;
+setIsResendingLink(true);
+try {
+const resendRedirect =
+typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.href || '')
+? window.location.origin + window.location.pathname
+: undefined;
+const { error: rErr } = await supabaseClient.auth.resend({
+type: 'signup',
+email: targetMail,
+options: resendRedirect ? { emailRedirectTo: resendRedirect } : undefined
+});
+setResendCooldownSec(60);
+if (rErr) {
+setLoginError(mraMapAuthErrorToArabic(rErr, 'تعذر إعادة إرسال رابط التفعيل حالياً. حاول بعد دقيقة.'));
+} else {
+notify('📩 إذا كان الحساب مسجلاً وغير مفعل، فقد تم إرسال رابط تفعيل جديد إلى بريدك الإلكتروني (تفقد البريد الوارد و Spam).');
+}
+} catch (err) {
+setLoginError(mraMapAuthErrorToArabic(err, 'تعذر الاتصال بالخادم لإعادة إرسال الرابط.'));
+} finally {
+setIsResendingLink(false);
+}
+}}
+className="w-full py-2 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 text-[11px] font-extrabold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+>
+{isResendingLink
+? 'جارٍ إعادة الإرسال...'
+: resendCooldownSec > 0
+? `إعادة إرسال رابط التفعيل بعد ${resendCooldownSec} ثانية`
+: '📩 إعادة إرسال رابط تفعيل البريد الإلكتروني'}
+</button>
+)}
 </div>
 )}
 <div>
@@ -7123,20 +7336,25 @@ className="absolute left-3.5 top-3.5 text-slate-400 cursor-pointer"
 </div>
 <button
 type="submit"
-className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-extrabold text-sm shadow-lg cursor-pointer"
+disabled={isLoggingIn}
+className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-600 text-white font-extrabold text-sm shadow-lg cursor-pointer disabled:opacity-60 disabled:cursor-wait"
 >
-تسجيل الدخول الآمن
+{isLoggingIn ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول الآمن'}
 </button>
 {supabaseClient && (
 <div className="text-center pt-1">
 <button
 type="button"
+disabled={isSendingReset || resetCooldownSec > 0}
 onClick={async () => {
+if (isSendingReset || resetCooldownSec > 0) return;
 const targetMail = sanitizeText(loginEmail, 100).trim().toLowerCase();
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetMail)) {
 setLoginError('اكتب بريدك الإلكتروني أولاً ثم اضغط على نسيت كلمة المرور.');
 return;
 }
+setIsSendingReset(true);
+try {
 try {
 const { data: rateRes } = await supabaseClient.rpc('check_password_reset_rate_rpc', { p_email: targetMail });
 if (rateRes && rateRes.allowed === false) {
@@ -7146,23 +7364,31 @@ return;
 } catch (_) {}
 const resetRedirect =
 typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.href || '')
-? window.location.origin + window.location.pathname
+? `${window.location.origin}${window.location.pathname}?auth_flow=recovery`
 : undefined;
 const { error: resetErr } = await supabaseClient.auth.resetPasswordForEmail(
 targetMail,
 resetRedirect ? { redirectTo: resetRedirect } : undefined
 );
+setResetCooldownSec(60);
 if (resetErr) {
-console.warn('[MRA] password reset error:', resetErr.message || resetErr);
-setLoginError('تعذر إرسال طلب الاستعادة الآن. حاول مرة أخرى بعد قليل.');
+console.warn('[MRA] password reset error:', resetErr.code || 'reset_error');
+setLoginError(mraMapAuthErrorToArabic(resetErr, 'تعذر إرسال طلب الاستعادة الآن. حاول مرة أخرى بعد قليل.'));
 } else {
 setLoginError('');
-notify('إذا كان البريد مسجلاً لدينا، فقد تم إرسال رابط استعادة كلمة المرور إليه ✓');
+notify('إذا كان البريد مسجلاً لدينا، فقد تم إرسال رابط استعادة كلمة المرور إليه ✓ (تفقد البريد الوارد و Spam)');
+}
+} finally {
+setIsSendingReset(false);
 }
 }}
-className="text-xs font-bold text-cyan-400 hover:underline cursor-pointer"
+className="text-xs font-bold text-cyan-400 hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
 >
-نسيت كلمة المرور؟ إرسال رابط استعادة
+{isSendingReset
+? 'جارٍ إرسال رابط الاستعادة...'
+: resetCooldownSec > 0
+? `يمكنك طلب رابط جديد بعد ${resetCooldownSec} ثانية`
+: 'نسيت كلمة المرور؟ إرسال رابط استعادة'}
 </button>
 </div>
 )}
@@ -8261,16 +8487,15 @@ return scoreB - scoreA;
 <form onSubmit={handleRedeemMonthCode} className="space-y-3">
 <input
 type="text"
-inputMode="numeric"
-pattern="[0-9]*"
+inputMode="text"
 autoComplete="off"
 autoCorrect="off"
-autoCapitalize="off"
+autoCapitalize="characters"
 spellCheck={false}
 dir="ltr"
 required
 maxLength={32}
-placeholder="اكتب الكود (أرقام فقط)"
+placeholder="أدخل كود التفعيل"
 value={voucherInput}
 onChange={(e) => setVoucherInput(e.target.value)}
 className="w-full text-center font-mono text-base uppercase px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white"
@@ -9285,8 +9510,10 @@ setAuthStep('password');
 setLoginPassInput('');
 onTeacherAuthenticatedChange(false);
 };
+const [isTeacherLoggingIn, setIsTeacherLoggingIn] = useState(false);
 const handleTeacherLogin = async (e) => {
 e.preventDefault();
+if (isTeacherLoggingIn) return;
 const now = Date.now();
 if (now < loginLockoutUntil) {
 setLoginPassError(`⛔ تم قفل لوحة المستر مؤقتاً لمدة ${Math.ceil((loginLockoutUntil - now) / 1000)} ثانية للحماية.`);
@@ -9320,6 +9547,8 @@ setLoginPassError('⛔ تم إدخال بيانات خاطئة 5 مرات — ت
 setLoginPassError(detailMsg ? `${detailMsg} (محاولة ${nextFails} من 5)` : `بيانات دخول المستر غير صحيحة (محاولة ${nextFails} من 5).`);
 }
 };
+setIsTeacherLoggingIn(true);
+try {
 if (supabaseClient) {
 try {
 const { data, error } = await MraLoadingBus.wrap('جارٍ التحقق من بيانات حساب المستر...', () => supabaseClient.auth.signInWithPassword({
@@ -9327,7 +9556,7 @@ email: cleanMail,
 password: loginPassInput
 }));
 if (error) {
-registerTeacherLoginFailure(`تعذر تسجيل الدخول: ${sanitizeText(error.message || 'خطأ من Supabase Auth', 160)}`);
+registerTeacherLoginFailure(mraMapAuthErrorToArabic(error, 'بيانات دخول المستر غير صحيحة.'));
 return;
 }
 if (data?.user && getVerifiedRole(data.user) === 'teacher') {
@@ -9338,7 +9567,7 @@ registerTeacherLoginFailure('تم التحقق من الحساب، لكن صلا
 return;
 }
 } catch (authErr) {
-registerTeacherLoginFailure(`حدث خطأ أثناء الاتصال بخدمة الدخول: ${sanitizeText(authErr?.message || authErr || 'خطأ غير معروف', 160)}`);
+registerTeacherLoginFailure(mraMapAuthErrorToArabic(authErr, 'تعذر الاتصال بخدمة الدخول حالياً.'));
 return;
 }
 }
@@ -9360,6 +9589,9 @@ setIsTeacherLoggedIn(true);
 setAuthStep('dashboard');
 if (onTeacherAuthenticatedChange) onTeacherAuthenticatedChange(true);
 showToast('أهلاً بك يا مستر — تم تسجيل الدخول عبر Supabase Auth بنجاح.');
+} finally {
+setIsTeacherLoggingIn(false);
+}
 };
 const handleBindEmailSubmit = (e) => {
 e.preventDefault();
@@ -9550,6 +9782,8 @@ studentPhone: '',
 parentPhone: ''
 });
 const [isUploadingLecture, setIsUploadingLecture] = useState(false);
+const [isGeneratingVouchers, setIsGeneratingVouchers] = useState(false);
+const [isSyncingLocalVouchers, setIsSyncingLocalVouchers] = useState(false);
 const handleSendTeacherAi = async (e) => {
 e.preventDefault();
 const q = sanitizeText(aiInput, 450).trim();
@@ -9965,9 +10199,14 @@ setIsUploadingLecture(false);
 };
 const handleGenerateVoucher = async (e) => {
 e.preventDefault();
+if (isGeneratingVouchers) return;
+if (!activeMonth?.id || !selectedDivisionId) {
+showToast('⚠️ يرجى اختيار السنة الدراسية والشهر أولاً قبل توليد الأكواد.');
+return;
+}
 const targetLabel = sanitizeText(codeTargetName, 80).trim() || `${activeMonth.name} - ${currentDivision.title}`;
 const qty = Math.min(Math.max(Number(codeCount) || 1, 1), 50);
-const usedCodes = new Set((voucherCodes || []).map((c) => String((c && c.code) || '').toUpperCase()));
+const usedCodes = new Set((voucherCodes || []).map((c) => mraNormalizeVoucherCode(c && c.code)));
 const created = [];
 let guard = 0;
 while (created.length < qty && guard < 5000) {
@@ -9978,29 +10217,46 @@ else {
 rndArr[0] = Math.floor(Math.random() * 4294967295);
 rndArr[1] = Math.floor(Math.random() * 4294967295);
 }
-const code = String(1 + (rndArr[0] % 9)) + String(rndArr[1] % 1000000000).padStart(9, '0');
-if (usedCodes.has(code)) continue;
+const code = mraNormalizeVoucherCode(String(1 + (rndArr[0] % 9)) + String(rndArr[1] % 1000000000).padStart(9, '0'));
+if (!code || usedCodes.has(code)) continue;
 usedCodes.add(code);
 created.push({
 code,
-divisionId: selectedDivisionId,
-monthId: activeMonth.id,
+divisionId: String(selectedDivisionId).trim(),
+monthId: String(activeMonth.id).trim(),
 targetName: targetLabel,
 status: 'unused',
-usedByEmail: null
+usedByEmail: null,
+syncedToCloud: false
 });
 }
+if (created.length === 0) {
+showToast('⚠️ تعذر توليد أكواد جديدة، حاول مرة أخرى.');
+return;
+}
+if (!supabaseClient) {
 setVoucherCodes((prev) => [...created, ...prev]);
 setCodeTargetName('');
-if (!supabaseClient) {
 showToast(`تم توليد ${qty} كود (محلي فقط - مفيش اتصال بـ Supabase)`);
 return;
 }
-showToast('جاري حفظ الأكواد على Supabase والتأكد منها...');
+setIsGeneratingVouchers(true);
 try {
+let { data: vSess } = await supabaseClient.auth.getSession();
+if (!vSess?.session?.user || (vSess.session.expires_at && vSess.session.expires_at * 1000 - Date.now() < 60000)) {
+try {
+const refreshed = await supabaseClient.auth.refreshSession();
+if (refreshed?.data?.session) vSess = refreshed.data;
+} catch (_) {}
+}
+if (!vSess?.session?.user || getVerifiedRole(vSess.session.user) !== 'teacher') {
+showToast('⛔ جلسة المستر غير نشطة على السيرفر — سجل خروج وادخل بحساب المستر أولاً ثم ولّد الأكواد حتى تُحفظ فعلياً على Supabase.');
+return;
+}
+showToast('جاري حفظ الأكواد على Supabase والتأكد منها...');
 const monthRes = await upsertMonthToCloud({
-id: activeMonth.id,
-division_id: activeMonth.divisionId || selectedDivisionId,
+id: String(activeMonth.id).trim(),
+division_id: String(activeMonth.divisionId || selectedDivisionId).trim(),
 name: activeMonth.name || 'شهر',
 is_unlocked: Boolean(activeMonth.isUnlocked),
 unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
@@ -10013,23 +10269,82 @@ const { data: verifyRows, error: verifyErr } = await supabaseClient
 .select('code, division_id, month_id, status')
 .in('code', created.map((c) => c.code));
 if (verifyErr) {
-showToast(`⚠️ الأكواد اتولدت بس معرفتش أتأكد منها على Supabase: ${verifyErr.message || ''}`);
+showToast(`⛔ تعذر التحقق من حفظ الأكواد على Supabase — لم تتم إضافتها للوحة لضمان عدم تسليم أكواد غير محفوظة. (${sanitizeText(verifyErr.message || '', 120)})`);
 return;
 }
-const okRows = (verifyRows || []).filter(
+const okCodeSet = new Set(
+(verifyRows || [])
+.filter(
 (r) =>
-String(r.month_id) === String(activeMonth.id) &&
-String(r.division_id) === String(selectedDivisionId) &&
-String(r.status) === 'unused'
+String(r.month_id || '').trim() === String(activeMonth.id).trim() &&
+String(r.division_id || '').trim() === String(selectedDivisionId).trim() &&
+String(r.status || 'unused') === 'unused'
+)
+.map((r) => mraNormalizeVoucherCode(r.code))
 );
-if (okRows.length === created.length) {
-showToast(`✅ تم توليد ${qty} كود والتأكد من وجودهم صح على Supabase (الشهر والسنة مظبوطين)`);
+const verifiedCreated = created
+.filter((c) => okCodeSet.has(mraNormalizeVoucherCode(c.code)))
+.map((c) => ({ ...c, syncedToCloud: true }));
+if (verifiedCreated.length > 0) {
+setVoucherCodes((prev) => [...verifiedCreated, ...prev]);
+setCodeTargetName('');
+}
+if (verifiedCreated.length === created.length) {
+showToast(`✅ تم توليد ${verifiedCreated.length} كود وحفظهم والتحقق منهم على Supabase بنجاح (السنة والشهر متطابقان)`);
 } else {
-const reason = (firstErr && firstErr.error) || (!monthRes.ok && monthRes.error) || 'سبب غير معروف';
-showToast(`⛔ ${created.length - okRows.length} كود من ${created.length} مش موجودين على Supabase، والطالب هيشوفهم غلط. السبب: ${reason}`);
+const reason = (firstErr && firstErr.error) || (!monthRes.ok && monthRes.error) || 'فشل الحفظ على السيرفر';
+showToast(`⛔ تم حفظ ${verifiedCreated.length} فقط من أصل ${created.length} كود على Supabase. لم تُعرض الأكواد غير المحفوظة. السبب: ${sanitizeText(reason, 120)}`);
 }
 } catch (err) {
-showToast(`⚠️ حصل خطأ أثناء التأكد من الأكواد: ${err?.message || err}`);
+showToast(`⚠️ حصل خطأ أثناء حفظ الأكواد على السيرفر: ${sanitizeText(err?.message || err, 120)}`);
+} finally {
+setIsGeneratingVouchers(false);
+}
+};
+const handleSyncLocalVouchersToCloud = async () => {
+if (!supabaseClient || isSyncingLocalVouchers) return;
+const candidates = (monthCodes || []).filter((c) => c && c.code && c.status === 'unused');
+if (candidates.length === 0) {
+showToast('لا توجد أكواد متاحة (غير مستخدمة) لمزامنتها في هذا الشهر.');
+return;
+}
+setIsSyncingLocalVouchers(true);
+try {
+let { data: vSess } = await supabaseClient.auth.getSession();
+if (!vSess?.session?.user || (vSess.session.expires_at && vSess.session.expires_at * 1000 - Date.now() < 60000)) {
+try {
+const refreshed = await supabaseClient.auth.refreshSession();
+if (refreshed?.data?.session) vSess = refreshed.data;
+} catch (_) {}
+}
+if (!vSess?.session?.user || getVerifiedRole(vSess.session.user) !== 'teacher') {
+showToast('⛔ جلسة المستر غير نشطة — سجل دخول بحساب المستر أولاً.');
+return;
+}
+await upsertMonthToCloud({
+id: String(activeMonth.id).trim(),
+division_id: String(activeMonth.divisionId || selectedDivisionId).trim(),
+name: activeMonth.name || 'شهر',
+is_unlocked: Boolean(activeMonth.isUnlocked),
+unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
+cover_image: activeMonth.coverImage || ''
+});
+const normalizedBatch = candidates.map((c) => ({
+...c,
+code: mraNormalizeVoucherCode(c.code),
+divisionId: String(c.divisionId || selectedDivisionId).trim(),
+monthId: String(c.monthId || activeMonth.id).trim()
+}));
+const res = await syncVouchersBatchToSupabaseCloud(normalizedBatch);
+if (!res.ok) {
+showToast(`⛔ تعذر مزامنة الأكواد مع السيرفر: ${sanitizeText(res.error || '', 120)}`);
+return;
+}
+showToast(`✅ تمت مزامنة ${normalizedBatch.length} كود بنجاح مع Supabase للشهر (${activeMonth.name})!`);
+} catch (err) {
+showToast(`⚠️ خطأ أثناء مزامنة الأكواد: ${sanitizeText(err?.message || err, 120)}`);
+} finally {
+setIsSyncingLocalVouchers(false);
 }
 };
 const handleRevokeVoucherAndRemoveMonth = async (vc) => {
@@ -10040,6 +10355,48 @@ const okRevoke = window.confirm(
 );
 if (!okRevoke) return;
 const revokedAtLabel = new Date().toLocaleString('ar-EG');
+if (supabaseClient) {
+try {
+const { data: rpcRevData, error: rpcRevErr } = await supabaseClient.rpc('revoke_month_voucher_rpc', {
+p_code: mraNormalizeVoucherCode(vc.code),
+p_month_id: vc.monthId || null,
+p_student_email: vc.usedByEmail ? vc.usedByEmail.toLowerCase() : null
+});
+if (rpcRevErr && /function .* does not exist/i.test(String(rpcRevErr.message || ''))) {
+const { error: revErr } = await supabaseClient
+.from('month_vouchers')
+.update({
+status: 'revoked',
+revoked_at: new Date().toISOString()
+})
+.eq('code', vc.code);
+if (revErr) {
+showToast(`⚠️ تعذر تحديث حالة الكود على السيرفر: ${sanitizeText(revErr.message || '', 120)}`);
+return;
+}
+if (vc.usedByEmail) {
+const { error: subDelErr } = await supabaseClient
+.from('student_month_subscriptions')
+.delete()
+.eq('student_email', vc.usedByEmail.toLowerCase())
+.eq('month_id', vc.monthId);
+if (subDelErr) {
+showToast(`⚠️ تم إلغاء الكود لكن تعذر حذف الاشتراك من السيرفر: ${sanitizeText(subDelErr.message || '', 120)}`);
+return;
+}
+}
+} else if (rpcRevErr) {
+showToast(`⚠️ تعذر إلغاء الكود على السيرفر: ${sanitizeText(rpcRevErr.message || '', 120)}`);
+return;
+} else if (rpcRevData && rpcRevData.ok === false) {
+showToast(`⚠️ ${sanitizeText(rpcRevData.message || rpcRevData.error || 'تعذر إلغاء الكود على السيرفر.', 120)}`);
+return;
+}
+} catch (err) {
+showToast(`⚠️ تعذر الاتصال بالسيرفر لإلغاء الكود: ${sanitizeText(err?.message || '', 120)}`);
+return;
+}
+}
 setVoucherCodes((prev) =>
 (prev || []).map((item) =>
 item.code === vc.code
@@ -10064,36 +10421,6 @@ subscribedMonths: (st.subscribedMonths || []).filter((mId) => mId !== vc.monthId
 };
 })
 );
-if (supabaseClient) {
-try {
-const { error: revErr } = await supabaseClient
-.from('month_vouchers')
-.update({
-status: 'revoked',
-used_by_email: null,
-used_at: null
-})
-.eq('code', vc.code);
-if (revErr) {
-showToast(`⚠️ تعذر تحديث حالة الكود على السيرفر: ${sanitizeText(revErr.message || '', 120)}`);
-return;
-}
-if (vc.usedByEmail) {
-const { error: subDelErr } = await supabaseClient
-.from('student_month_subscriptions')
-.delete()
-.eq('student_email', vc.usedByEmail.toLowerCase())
-.eq('month_id', vc.monthId);
-if (subDelErr) {
-showToast(`⚠️ تم إلغاء الكود لكن تعذر حذف الاشتراك من السيرفر: ${sanitizeText(subDelErr.message || '', 120)}`);
-return;
-}
-}
-} catch (err) {
-showToast(`⚠️ تعذر الاتصال بالسيرفر لإلغاء الكود: ${sanitizeText(err?.message || '', 120)}`);
-return;
-}
-}
 showToast(`تم إلغاء الكود (${vc.code}) وإخراج الطالب من الشهر بنجاح`);
 };
 const handleDeleteMonthCompletely = async (targetMonth) => {
@@ -12548,9 +12875,20 @@ value={codeCount}
 onChange={(e) => setCodeCount(e.target.value)}
 className="w-24 px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-xs text-white font-mono"
 />
-<button type="submit" className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer">
-توليد الأكواد
+<button type="submit" disabled={isGeneratingVouchers} className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer disabled:opacity-60 disabled:cursor-wait">
+{isGeneratingVouchers ? 'جارٍ الحفظ والتحقق...' : 'توليد الأكواد'}
 </button>
+{supabaseClient && (
+<button
+type="button"
+disabled={isSyncingLocalVouchers}
+onClick={handleSyncLocalVouchersToCloud}
+className="px-4 py-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-extrabold text-xs cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+title="رفع أي أكواد قديمة غير محفوظة على السيرفر إلى Supabase"
+>
+{isSyncingLocalVouchers ? 'جارٍ المزامنة...' : 'مزامنة الأكواد مع السيرفر'}
+</button>
+)}
 </form>
 <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
 <div className="relative flex-1">
@@ -13918,22 +14256,129 @@ return null;
 const [isRemoteRecovery, setIsRemoteRecovery] = useState(false);
 const [secretLogoTaps, setSecretLogoTaps] = useState(0);
 const [isTeacherAuthenticated, setIsTeacherAuthenticated] = useState(false);
+const [authCallbackRecovery, setAuthCallbackRecovery] = useState(false);
+const [authCallbackBanner, setAuthCallbackBanner] = useState(null);
+const authCallbackHandledRef = useRef(false);
 useEffect(() => {
-if (!supabaseClient) return;
+if (!supabaseClient) return undefined;
 let active = true;
-getVerifiedSessionUser().then((verifiedUser) => {
+const cleanAuthUrl = () => {
+try {
+if (window.history && typeof window.history.replaceState === 'function') {
+window.history.replaceState({}, document.title, window.location.pathname);
+}
+} catch (_) {}
+};
+const unsubRootAuth = MraAuthHub.subscribe((ev) => {
+if (!active) return;
+if (ev === 'PASSWORD_RECOVERY') {
+setShowIntroSplash(false);
+setAuthCallbackRecovery(true);
+setSelectedRole('student');
+}
+});
+(async () => {
+if (authCallbackHandledRef.current) return;
+authCallbackHandledRef.current = true;
+let handledSpecialCallback = false;
+try {
+const searchStr = String(window.location?.search || '');
+const hashStr = String(window.location?.hash || '');
+const searchParams = new URLSearchParams(searchStr);
+const hashParams = new URLSearchParams(hashStr.startsWith('#') ? hashStr.slice(1) : hashStr);
+const urlError = searchParams.get('error') || hashParams.get('error') || '';
+const urlErrorCode = searchParams.get('error_code') || hashParams.get('error_code') || '';
+const urlErrorDesc = searchParams.get('error_description') || hashParams.get('error_description') || '';
+const urlType = (hashParams.get('type') || searchParams.get('type') || '').toLowerCase();
+const authFlow = (searchParams.get('auth_flow') || '').toLowerCase();
+const pkceCode = searchParams.get('code') || '';
+const hasAccessToken = hashParams.has('access_token');
+if (urlError || urlErrorCode) {
+handledSpecialCallback = true;
+cleanAuthUrl();
+if (!active) return;
+setShowIntroSplash(false);
+setSelectedRole('student');
+setAuthCallbackBanner({
+type: 'error',
+text: mraMapAuthErrorToArabic(
+{ code: urlErrorCode || urlError, message: urlErrorDesc || urlErrorCode || urlError },
+'انتهت صلاحية الرابط أو تم استخدامه مسبقاً. أدخل بريدك واضغط إعادة إرسال رابط التفعيل أو استعادة كلمة المرور.'
+)
+});
+return;
+}
+if (pkceCode && typeof supabaseClient.auth?.exchangeCodeForSession === 'function') {
+handledSpecialCallback = true;
+const { error: exErr } = await supabaseClient.auth.exchangeCodeForSession(pkceCode);
+cleanAuthUrl();
+if (!active) return;
+setShowIntroSplash(false);
+if (exErr) {
+setSelectedRole('student');
+setAuthCallbackBanner({
+type: 'error',
+text: mraMapAuthErrorToArabic(exErr, 'انتهت صلاحية الرابط أو تم استخدامه مسبقاً. اطلب رابطاً جديداً.')
+});
+return;
+}
+if (urlType === 'recovery' || authFlow === 'recovery') {
+setAuthCallbackRecovery(true);
+setSelectedRole('student');
+return;
+}
+setSelectedRole('student');
+setAuthCallbackBanner({
+type: 'success',
+text: '✅ تم تأكيد بريدك الإلكتروني بنجاح! أهلاً بك في منصة Mr.A Elqweay.'
+});
+return;
+}
+if (urlType === 'recovery' || authFlow === 'recovery') {
+handledSpecialCallback = true;
+if (!active) return;
+setShowIntroSplash(false);
+setAuthCallbackRecovery(true);
+setSelectedRole('student');
+return;
+}
+if (urlType === 'signup' || urlType === 'email' || hasAccessToken) {
+handledSpecialCallback = true;
+if (!active) return;
+setShowIntroSplash(false);
+setSelectedRole('student');
+setAuthCallbackBanner({
+type: 'success',
+text: '✅ تم تأكيد بريدك الإلكتروني بنجاح! يمكنك الدخول لحسابك الآن.'
+});
+setTimeout(cleanAuthUrl, 800);
+return;
+}
+} catch (_) {}
+if (handledSpecialCallback || !active) return;
+const verifiedUser = await getVerifiedSessionUser();
 if (!active) return;
 if (verifiedUser && getVerifiedRole(verifiedUser) === 'teacher') {
 setIsTeacherAuthenticated(true);
 setSelectedRole('admin');
+} else if (verifiedUser && verifiedUser.email_confirmed_at) {
+setShowIntroSplash(false);
+setSelectedRole('student');
+try {
+window.localStorage.removeItem('mra_is_teacher_device');
+window.localStorage.removeItem('mra_master_teacher_email');
+} catch (_) {}
 } else {
 try {
 window.localStorage.removeItem('mra_is_teacher_device');
 window.localStorage.removeItem('mra_master_teacher_email');
 } catch (_) {}
 }
-});
-return () => { active = false; };
+})();
+return () => {
+active = false;
+try { unsubRootAuth(); } catch (_) {}
+};
 }, []);
 useEffect(() => {
 document.documentElement.lang = lang;
@@ -14666,6 +15111,10 @@ platformNotifications={platformNotifications}
 setPlatformNotifications={setPlatformNotifications}
 onTriggerStudentBlackout={triggerGlobalBlackout}
 onTriggerFloodLock={triggerFloodLock}
+initialAuthRecovery={authCallbackRecovery}
+onClearAuthRecovery={() => setAuthCallbackRecovery(false)}
+initialAuthBanner={authCallbackBanner}
+onClearAuthBanner={() => setAuthCallbackBanner(null)}
 onBackToRoleSelect={() => {
 setSelectedRole(null);
 }}
