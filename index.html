@@ -5177,6 +5177,12 @@ if (previewStudent || student || isPasswordRecoveryMode || initialAuthRecovery |
 let alive = true;
 (async () => {
 try {
+try {
+const { data: preSess } = await supabaseClient.auth.getSession();
+if (preSess?.session?.expires_at && preSess.session.expires_at * 1000 - Date.now() < 60000) {
+await supabaseClient.auth.refreshSession().catch(() => {});
+}
+} catch (_) {}
 const verifiedUser = await getVerifiedSessionUser();
 if (!alive || !verifiedUser) return;
 if (getVerifiedRole(verifiedUser) === 'teacher') return;
@@ -6616,7 +6622,7 @@ if (!code) {
 setVoucherFeedback({ type: 'error', text: UNIFIED_INVALID_VOUCHER_MSG });
 return;
 }
-if (burnedCodes.includes(code)) {
+if (!supabaseClient && burnedCodes.includes(code)) {
 setVoucherFeedback({ type: 'error', text: UNIFIED_INVALID_VOUCHER_MSG });
 return;
 }
@@ -6671,6 +6677,12 @@ setVoucherFeedback({ type: '', text: '' });
 if (supabaseClient) {
 setIsRedeemingCode(true);
 try {
+try {
+const { data: stSess } = await supabaseClient.auth.getSession();
+if (stSess?.session?.expires_at && stSess.session.expires_at * 1000 - Date.now() < 60000) {
+await supabaseClient.auth.refreshSession().catch(() => {});
+}
+} catch (_) {}
 let rpcData = null;
 let rpcErr = null;
 const primaryRpc = await MraLoadingBus.wrap('جارٍ التحقق من كود الشهر وتفعيله...', () => supabaseClient.rpc('redeem_voucher_code_rpc', {
@@ -6699,7 +6711,28 @@ setVoucherFeedback({ type: 'error', text: 'تعذر التحقق من الكود
 return;
 }
 if (rpcData && rpcData.ok === true) {
-applyRedeemSuccess(rpcData.message || `تم تفعيل (${voucherModalMonth.name}) وحفظ اشتراكك سحابياً بنجاح!`);
+let cloudSubIds = [];
+try {
+const cloudSubs = await fetchStudentCloudSubscriptions(student?.email || '');
+if (Array.isArray(cloudSubs)) {
+cloudSubIds = cloudSubs.map((r) => String(r.month_id || '').trim()).filter(Boolean);
+}
+} catch (_) {}
+applyRedeemSuccess(rpcData.message || `تم تفعيل (${voucherModalMonth.name}) ومزامنة اشتراكك تلقائياً بنجاح!`);
+if (cloudSubIds.length > 0) {
+setStudent((prev) =>
+prev
+? { ...prev, subscribedMonths: Array.from(new Set([...(prev.subscribedMonths || []), ...cloudSubIds])) }
+: prev
+);
+setStudents((prev) =>
+(Array.isArray(prev) ? prev : []).map((st) =>
+st.email?.toLowerCase() === student?.email?.toLowerCase()
+? { ...st, subscribedMonths: Array.from(new Set([...(st.subscribedMonths || []), ...cloudSubIds])) }
+: st
+)
+);
+}
 return;
 }
 if (rpcData && rpcData.ok === false) {
@@ -9204,11 +9237,50 @@ try {
 window.localStorage.setItem('mra_leaderboard_weights_v1', JSON.stringify(leaderboardWeights));
 } catch (_) {}
 }, [leaderboardWeights]);
+const detailInFlightRef = useRef({});
+const [copiedVoucherCode, setCopiedVoucherCode] = useState('');
+const handleCopyVoucherCode = async (rawCode) => {
+const codeStr = String(rawCode || '').trim();
+if (!codeStr) return;
+let copied = false;
+try {
+if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+await navigator.clipboard.writeText(codeStr);
+copied = true;
+}
+} catch (_) {}
+if (!copied) {
+try {
+const ta = document.createElement('textarea');
+ta.value = codeStr;
+ta.setAttribute('readonly', '');
+ta.style.position = 'fixed';
+ta.style.opacity = '0';
+document.body.appendChild(ta);
+ta.select();
+copied = document.execCommand('copy');
+document.body.removeChild(ta);
+} catch (_) {}
+}
+if (copied) {
+setCopiedVoucherCode(codeStr);
+showToast(`✅ تم نسخ الكود (${codeStr}) بنجاح`);
+setTimeout(() => {
+setCopiedVoucherCode((prev) => (prev === codeStr ? '' : prev));
+}, 2000);
+} else {
+showToast('⚠️ تعذر النسخ التلقائي — يمكنك تحديد الكود ونسخه يدوياً.');
+}
+};
 const fetchStudentDetailLazy = async (st, forceRefresh = false) => {
 if (!st) return;
 const stKey = String(st.id || st.email || '');
 if (!stKey) return;
-if (!forceRefresh && studentDetailsCache[stKey]) return;
+const cachedEntry = studentDetailsCache[stKey];
+const isFreshCache = cachedEntry && cachedEntry.source === 'server' && cachedEntry.loadedAtMs && (Date.now() - cachedEntry.loadedAtMs < 60000);
+if (!forceRefresh && isFreshCache) return;
+if (detailInFlightRef.current[stKey]) return;
+detailInFlightRef.current[stKey] = true;
 setLoadingStudentDetailId(stKey);
 setStudentDetailError('');
 try {
@@ -9218,21 +9290,30 @@ let attempts = (safeAdminResults || []).filter(
 (st.fullName && String(r.studentName || '').trim() === String(st.fullName).trim())
 );
 let lectureLogs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
+let fetchedFromServer = false;
 if (supabaseClient) {
+try {
+let { data: tSess } = await supabaseClient.auth.getSession();
+if (tSess?.session?.expires_at && tSess.session.expires_at * 1000 - Date.now() < 60000) {
+await supabaseClient.auth.refreshSession().catch(() => {});
+}
+} catch (_) {}
 const validUuid = typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id);
 const cleanEm = String(st.email || '').trim().toLowerCase();
+const safeEmQuoted = cleanEm.replace(/["\\]/g, '');
+const quizCols = 'id, quiz_id, division_id, student_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, submitted_at';
 const [attRes, profRes] = await Promise.all([
 validUuid
 ? supabaseClient
 .from('quiz_attempts')
-.select('id, quiz_id, division_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, failed_by_cheating, submitted_at')
-.or(cleanEm ? `student_id.eq.${st.id},student_email.ilike.${cleanEm}` : `student_id.eq.${st.id}`)
+.select(quizCols)
+.or(safeEmQuoted ? `student_id.eq.${st.id},student_email.ilike."${safeEmQuoted}"` : `student_id.eq.${st.id}`)
 .order('submitted_at', { ascending: false })
 .limit(100)
 : cleanEm
 ? supabaseClient
 .from('quiz_attempts')
-.select('id, quiz_id, division_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, failed_by_cheating, submitted_at')
+.select(quizCols)
 .ilike('student_email', cleanEm)
 .order('submitted_at', { ascending: false })
 .limit(100)
@@ -9243,11 +9324,19 @@ validUuid
 .select('lecture_logs, lectures_watched, total_quiz_points')
 .eq('user_id', st.id)
 .maybeSingle()
+: cleanEm
+? supabaseClient
+.from('student_profiles')
+.select('lecture_logs, lectures_watched, total_quiz_points')
+.ilike('email', cleanEm)
+.maybeSingle()
 : Promise.resolve({ data: null, error: null })
 ]);
 if (attRes?.error) {
-setStudentDetailError(`تعذر تحديث محاولات الطالب من السيرفر (${sanitizeText(attRes.error.message || '', 100)}) — يتم عرض البيانات المتاحة محلياً.`);
+console.warn('[MRA] fetchStudentDetailLazy quiz_attempts error:', attRes.error.code || attRes.error.message);
+setStudentDetailError('تعذر تحديث محاولات الطالب من السيرفر حالياً — يتم عرض البيانات المحفوظة مؤقتاً.');
 } else if (Array.isArray(attRes?.data)) {
+fetchedFromServer = true;
 attempts = attRes.data.map((r) => ({
 id: r.id,
 quizId: r.quiz_id,
@@ -9258,21 +9347,57 @@ score: Number(r.score) || 0,
 maxScore: Math.max(1, Number(r.max_score) || 30),
 timeTaken: r.time_taken || '',
 cheatingAttempts: Number(r.cheating_attempts) || 0,
-failedByCheating: Boolean(r.failed_by_cheating),
+failedByCheating: Number(r.cheating_attempts) >= 3,
 submittedAt: r.submitted_at ? new Date(r.submitted_at).toLocaleString('ar-EG') : ''
 }));
+if (setAdminResults && attempts.length > 0) {
+setAdminResults((prev) => {
+const base = Array.isArray(prev) ? prev : [];
+const byId = new Map(base.map((item) => [String(item.id), item]));
+attempts.forEach((a) => {
+const old = byId.get(String(a.id)) || {};
+byId.set(String(a.id), { ...old, ...a });
+});
+return Array.from(byId.values());
+});
 }
-if (!profRes?.error && profRes?.data && Array.isArray(profRes.data.lecture_logs)) {
+}
+if (!profRes?.error && profRes?.data) {
+fetchedFromServer = true;
+if (Array.isArray(profRes.data.lecture_logs)) {
 lectureLogs = profRes.data.lecture_logs;
+}
+if (setStudents) {
+setStudents((prev) =>
+(Array.isArray(prev) ? prev : []).map((s) =>
+String(s.id || s.email || '') === stKey
+? {
+...s,
+lectureLogs,
+lecturesWatched: Math.max(Number(profRes.data.lectures_watched) || 0, lectureLogs.length),
+totalQuizPoints: Number(profRes.data.total_quiz_points) ?? s.totalQuizPoints ?? 0
+}
+: s
+)
+);
+}
 }
 }
 setStudentDetailsCache((prev) => ({
 ...prev,
-[stKey]: { attempts, lectureLogs, loadedAt: new Date().toLocaleTimeString('ar-EG') }
+[stKey]: {
+attempts,
+lectureLogs,
+loadedAt: new Date().toLocaleTimeString('ar-EG'),
+loadedAtMs: Date.now(),
+source: fetchedFromServer ? 'server' : 'cache'
+}
 }));
 } catch (err) {
-setStudentDetailError(`حدث خطأ أثناء تحميل تفاصيل الطالب: ${sanitizeText(err?.message || '', 100)}`);
+console.warn('[MRA] fetchStudentDetailLazy exception:', err?.message || err);
+setStudentDetailError('تعذر الاتصال بالسيرفر لتحديث البيانات — يتم عرض البيانات المحفوظة مؤقتاً.');
 } finally {
+delete detailInFlightRef.current[stKey];
 setLoadingStudentDetailId(null);
 }
 };
@@ -10204,6 +10329,8 @@ if (!activeMonth?.id || !selectedDivisionId) {
 showToast('⚠️ يرجى اختيار السنة الدراسية والشهر أولاً قبل توليد الأكواد.');
 return;
 }
+const targetDivId = String(activeMonth.divisionId || selectedDivisionId).trim();
+const targetMonthId = String(activeMonth.id).trim();
 const targetLabel = sanitizeText(codeTargetName, 80).trim() || `${activeMonth.name} - ${currentDivision.title}`;
 const qty = Math.min(Math.max(Number(codeCount) || 1, 1), 50);
 const usedCodes = new Set((voucherCodes || []).map((c) => mraNormalizeVoucherCode(c && c.code)));
@@ -10222,8 +10349,8 @@ if (!code || usedCodes.has(code)) continue;
 usedCodes.add(code);
 created.push({
 code,
-divisionId: String(selectedDivisionId).trim(),
-monthId: String(activeMonth.id).trim(),
+divisionId: targetDivId,
+monthId: targetMonthId,
 targetName: targetLabel,
 status: 'unused',
 usedByEmail: null,
@@ -10276,8 +10403,8 @@ const okCodeSet = new Set(
 (verifyRows || [])
 .filter(
 (r) =>
-String(r.month_id || '').trim() === String(activeMonth.id).trim() &&
-String(r.division_id || '').trim() === String(selectedDivisionId).trim() &&
+String(r.month_id || '').trim() === targetMonthId &&
+String(r.division_id || '').trim() === targetDivId &&
 String(r.status || 'unused') === 'unused'
 )
 .map((r) => mraNormalizeVoucherCode(r.code))
@@ -12883,10 +13010,10 @@ className="w-24 px-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-
 type="button"
 disabled={isSyncingLocalVouchers}
 onClick={handleSyncLocalVouchersToCloud}
-className="px-4 py-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-extrabold text-xs cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-title="رفع أي أكواد قديمة غير محفوظة على السيرفر إلى Supabase"
+className="px-3 py-2.5 rounded-2xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 font-bold text-[11px] cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+title="خيار احتياطي إداري: المزامنة تتم تلقائياً عند التوليد والتفعيل"
 >
-{isSyncingLocalVouchers ? 'جارٍ المزامنة...' : 'مزامنة الأكواد مع السيرفر'}
+{isSyncingLocalVouchers ? 'جارٍ المزامنة...' : '↻ مزامنة احتياطية'}
 </button>
 )}
 </form>
@@ -13004,6 +13131,18 @@ className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
 </span>
 </div>
 </div>
+<div className="flex flex-wrap items-center gap-2 shrink-0">
+<button
+type="button"
+onClick={() => handleCopyVoucherCode(c.code)}
+className={`px-3.5 py-2 rounded-xl border font-extrabold text-[11px] cursor-pointer transition-all ${
+copiedVoucherCode === String(c.code || '').trim()
+? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+: 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-300'
+}`}
+>
+{copiedVoucherCode === String(c.code || '').trim() ? '✓ تم النسخ' : 'نسخ الكود'}
+</button>
 {c.status === 'used' && (
 <button
 type="button"
@@ -13013,6 +13152,7 @@ className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border bor
 إلغاء الكود وإخراج الطالب من الشهر
 </button>
 )}
+</div>
 </div>
 );
 })}
@@ -14491,18 +14631,9 @@ if (refreshed?.data?.session) sess = refreshed.data;
 if (getVerifiedRole(sess?.session?.user) !== 'teacher') return;
 let { data, error } = await supabaseClient
 .from('quiz_attempts')
-.select('id, quiz_id, division_id, student_email, student_name, parent_phone, score, max_score, time_taken, cheating_attempts, failed_by_cheating, submitted_at')
-.order('submitted_at', { ascending: false })
-.limit(300);
-if (error) {
-const fallbackRes = await supabaseClient
-.from('quiz_attempts')
 .select('id, quiz_id, division_id, student_email, student_name, parent_phone, score, max_score, time_taken, cheating_attempts, submitted_at')
 .order('submitted_at', { ascending: false })
 .limit(300);
-data = fallbackRes.data;
-error = fallbackRes.error;
-}
 if (!error && Array.isArray(data) && alive) {
 setAdminResults((prev) => {
 const base = Array.isArray(prev) ? prev : [];
@@ -14520,7 +14651,7 @@ score: Number(r.score) || 0,
 maxScore: Number(r.max_score) || 30,
 timeTaken: r.time_taken || '',
 cheatingAttempts: Number(r.cheating_attempts) || 0,
-failedByCheating: Boolean(r.failed_by_cheating),
+failedByCheating: Number(r.cheating_attempts) >= 3,
 cheatingSnapshots: []
 }));
 return fresh.length ? [...fresh, ...base] : base;
@@ -14728,31 +14859,29 @@ const { data: vRows, error: vErr } = await supabaseClient
 .order('created_at', { ascending: false })
 .limit(1000);
 if (!vErr && Array.isArray(vRows) && alive) {
-setVoucherCodes((prev) => {
-const byCode = new Map((Array.isArray(prev) ? prev : []).filter((c) => c && c.code).map((c) => [String(c.code).toUpperCase(), c]));
-vRows.forEach((vr) => {
-const ck = String(vr.code || '').toUpperCase();
-if (!ck) return;
-const old = byCode.get(ck) || {};
-byCode.set(ck, {
-...old,
-id: old.id || `vc-${ck}`,
-code: vr.code,
-divisionId: vr.division_id || old.divisionId || 'div-1',
-monthId: vr.month_id || old.monthId || '',
-targetName: vr.target_name || old.targetName || '',
-status: vr.status || old.status || 'unused',
-usedByEmail: vr.used_by_email || old.usedByEmail || '',
-usedByName: vr.used_by_name || old.usedByName || '',
-usedByCode: vr.used_by_code || old.usedByCode || '',
-usedAt: vr.used_at ? new Date(vr.used_at).toLocaleString('ar-EG') : (old.usedAt || ''),
-usedAtIso: vr.used_at || old.usedAtIso || '',
-revokedAt: vr.revoked_at ? new Date(vr.revoked_at).toLocaleString('ar-EG') : (old.revokedAt || ''),
-createdAt: vr.created_at ? new Date(vr.created_at).toLocaleDateString('ar-EG') : (old.createdAt || '')
-});
-});
-return Array.from(byCode.values());
-});
+setVoucherCodes(
+vRows
+.filter((vr) => vr && vr.code)
+.map((vr) => {
+const ck = mraNormalizeVoucherCode(vr.code);
+return {
+id: `vc-${ck}`,
+code: String(vr.code).trim(),
+divisionId: String(vr.division_id || 'div-1').trim(),
+monthId: String(vr.month_id || '').trim(),
+targetName: vr.target_name || '',
+status: vr.status || 'unused',
+usedByEmail: vr.used_by_email || '',
+usedByName: vr.used_by_name || '',
+usedByCode: vr.used_by_code || '',
+usedAt: vr.used_at ? new Date(vr.used_at).toLocaleString('ar-EG') : '',
+usedAtIso: vr.used_at || '',
+revokedAt: vr.revoked_at ? new Date(vr.revoked_at).toLocaleString('ar-EG') : '',
+createdAt: vr.created_at ? new Date(vr.created_at).toLocaleDateString('ar-EG') : '',
+syncedToCloud: true
+};
+})
+);
 }
 } catch (vSyncErr) {
 console.warn('[MRA] month_vouchers sync warning:', vSyncErr?.message || vSyncErr);
