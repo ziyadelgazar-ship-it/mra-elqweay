@@ -3789,6 +3789,30 @@ return (
 </div>
 </div>
 <div className="space-y-3">
+<h4 className="font-extrabold text-sm text-amber-400 flex items-center gap-2">
+<Calendar className="w-4 h-4" /> الشهور المشترك بها الطالب:
+</h4>
+{(!Array.isArray(child.subscribedMonths) || child.subscribedMonths.length === 0) ? (
+<p className="text-xs text-slate-400">لا توجد اشتراكات مفعلة للطالب حالياً.</p>
+) : (
+<div className="flex flex-wrap gap-2 mra-stagger">
+{child.subscribedMonths.map((subItem, sIdx) => {
+const mId = typeof subItem === 'object' && subItem ? subItem.monthId : String(subItem || '');
+const mName = typeof subItem === 'object' && subItem && subItem.monthName ? subItem.monthName : mId;
+const unlockedLabel = typeof subItem === 'object' && subItem && subItem.unlockedAt
+? new Date(subItem.unlockedAt).toLocaleDateString('ar-EG')
+: '';
+return (
+<div key={mId || sIdx} className="px-3.5 py-2 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-extrabold text-emerald-300 flex items-center gap-2 mra-card-interactive">
+<span>✓ {mName}</span>
+{unlockedLabel && <span className="text-[10px] font-mono text-slate-300">({unlockedLabel})</span>}
+</div>
+);
+})}
+</div>
+)}
+</div>
+<div className="space-y-3">
 <h4 className="font-extrabold text-sm text-emerald-400 flex items-center gap-2">
 <Video className="w-4 h-4" /> سجل حضور المحاضرات بالتفصيل:
 </h4>
@@ -5363,6 +5387,7 @@ const [burnedCodes, setBurnedCodes] = useSecurePersistentState('mra_burned_codes
 const [voucherModalMonth, setVoucherModalMonth] = useState(null);
 const [voucherInput, setVoucherInput] = useState('');
 const [voucherFeedback, setVoucherFeedback] = useState({ type: '', text: '' });
+const [isRedeemingCode, setIsRedeemingCode] = useState(false);
 const [activeMediaModal, setActiveMediaModal] = useState(null);
 const [resolvedMediaUrl, setResolvedMediaUrl] = useState('');
 const [isResolvingMedia, setIsResolvingMedia] = useState(false);
@@ -5563,13 +5588,24 @@ setHomeworkSubmissions((prev) =>
 );
 }
 if (student?.studentCode) {
-const { data: mySubsData, error: mySubsErr } = await supabaseClient
+let { data: mySubsData, error: mySubsErr } = await supabaseClient
 .from('homework_submissions')
-.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, created_at')
+.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, teacher_grade, review_status, reviewed_at, created_at')
 .eq('division_id', student.divisionId)
 .eq('student_code', student.studentCode)
 .order('created_at', { ascending: false })
 .limit(100);
+if (mySubsErr && /column|teacher_grade|review_status|reviewed_at/i.test(String(mySubsErr.message || ''))) {
+const fallbackSubs = await supabaseClient
+.from('homework_submissions')
+.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, created_at')
+.eq('division_id', student.divisionId)
+.eq('student_code', student.studentCode)
+.order('created_at', { ascending: false })
+.limit(100);
+mySubsData = fallbackSubs.data;
+mySubsErr = fallbackSubs.error;
+}
 if (!mySubsErr && Array.isArray(mySubsData) && active) {
 const mappedSubs = mySubsData.map((s) => ({
 id: s.id,
@@ -5580,6 +5616,10 @@ studentName: s.student_name,
 studentPhone: s.student_phone || '',
 imageUrl: s.image_url || '',
 fileName: s.file_name || '',
+teacherNote: s.teacher_note || '',
+teacherGrade: s.teacher_grade || '',
+reviewStatus: s.review_status || 'pending',
+reviewedAt: s.reviewed_at ? new Date(s.reviewed_at).toLocaleString('ar-EG') : '',
 submittedAt: s.created_at ? new Date(s.created_at).toLocaleString('ar-EG') : ''
 }));
 setHomeworkSubmissions((prev) => {
@@ -6111,8 +6151,46 @@ supabaseClient.rpc('my_student_rpc'),
 );
 if (!mineErr && mine && typeof mine === 'object' && !Array.isArray(mine) && mine.email) {
 existing = mine;
+} else if (mineErr) {
+console.warn('[MRA] my_student_rpc fallback to direct student_profiles:', mineErr.message || mineErr);
 }
-} catch (_) {}
+} catch (rpcFail) {
+console.warn('[MRA] my_student_rpc exception, using fallback:', rpcFail?.message || rpcFail);
+}
+if (!existing && authUser.id) {
+try {
+const [{ data: spRow }, { data: subRows }] = await Promise.all([
+supabaseClient
+.from('student_profiles')
+.select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs, updated_at')
+.eq('user_id', authUser.id)
+.maybeSingle(),
+supabaseClient
+.from('student_month_subscriptions')
+.select('month_id')
+.ilike('student_email', cleanEmail)
+]);
+if (spRow && spRow.email) {
+existing = {
+id: spRow.user_id,
+fullName: spRow.full_name || '',
+email: spRow.email,
+studentPhone: spRow.student_phone || '',
+parentPhone: spRow.parent_phone || '',
+divisionId: spRow.division_id || 'div-1',
+studentCode: spRow.student_code || '',
+boundDevice: spRow.bound_device ?? null,
+lecturesWatched: Number(spRow.lectures_watched) || 0,
+totalQuizPoints: Number(spRow.total_quiz_points) || 0,
+lectureLogs: Array.isArray(spRow.lecture_logs) ? spRow.lecture_logs : [],
+subscribedMonths: Array.from(new Set((Array.isArray(subRows) ? subRows : []).map((r) => r.month_id).filter(Boolean))),
+updatedAt: spRow.updated_at || ''
+};
+}
+} catch (fbErr) {
+console.warn('[MRA] direct student_profiles fallback error:', fbErr?.message || fbErr);
+}
+}
 }
 if (!existing) {
 existing = (Array.isArray(students) ? students : []).find((s) => String(s?.email || '').toLowerCase() === cleanEmail) || null;
@@ -6168,6 +6246,32 @@ new Set([...hydratedStudent.subscribedMonths, ...cloudMonthIds])
 }
 } catch (_) {}
 }
+if (supabaseClient && authUser) {
+try {
+const { data: srvSessRes, error: srvSessErr } = await supabaseClient.rpc('verify_and_bind_student_session_rpc', {
+p_session_token: deviceFingerprint,
+p_device_label: (navigator.userAgent || '').slice(0, 60)
+});
+if (!srvSessErr && srvSessRes && srvSessRes.ok === false) {
+try { await supabaseClient.auth.signOut(); } catch (_) {}
+setLoginError(`⛔ ${srvSessRes.error || 'تم رفض الدخول من هذا الجهاز حسب سياسة أمان الحساب.'}`);
+return;
+}
+if (!srvSessErr && srvSessRes && srvSessRes.ok === true) {
+hydratedStudent.googleLinked = Boolean(srvSessRes.google_linked);
+hydratedStudent.boundGoogleEmail = srvSessRes.bound_google_email || '';
+}
+} catch (sessErr) {
+console.warn('[MRA] verify_and_bind_student_session_rpc fallback:', sessErr?.message || sessErr);
+}
+try {
+const hasGoogleIdentity = Array.isArray(authUser.identities) && authUser.identities.some((idObj) => idObj?.provider === 'google');
+if (hasGoogleIdentity) {
+await supabaseClient.rpc('bind_student_google_identity_rpc').catch(() => {});
+hydratedStudent.googleLinked = true;
+}
+} catch (_) {}
+}
 if (hydratedStudent.boundDevice && hydratedStudent.boundDevice !== deviceFingerprint) {
 try { await supabaseClient.auth.signOut(); } catch (_) {}
 setLoginError(
@@ -6185,7 +6289,14 @@ st.email?.toLowerCase() === hydratedStudent.email.toLowerCase()
 )
 );
 }
-await syncStudentProfileImmediately(hydratedStudent).catch(() => {});
+if (supabaseClient) {
+try {
+if (typeof supabaseClient.auth.signOut === 'function') {
+await supabaseClient.auth.signOut({ scope: 'others' }).catch(() => {});
+}
+} catch (_) {}
+}
+await syncStudentProfileImmediately(hydratedStudent).catch((e) => console.warn('[MRA] profile sync warn:', e?.message || e));
 setStudent(hydratedStudent);
 notify('أهلاً بك في منصة Mr.A Elqweay!');
 } catch (err) {
@@ -6288,8 +6399,20 @@ setVerifyErrorMsg('');
 notify('📩 تم إرسال رسالة التفعيل إلى إيميلك — افتحها واضغط على الرابط، وتفقد مجلد Spam لو لم تظهر.');
 return;
 }
-setStudents((prev) => [createdStudent, ...prev]);
-await syncStudentProfileImmediately(createdStudent).catch(() => {});
+setStudents((prev) => {
+const em = String(createdStudent.email || '').toLowerCase();
+const list = Array.isArray(prev) ? prev : [];
+const filtered = list.filter((s) => String(s?.id) !== String(createdStudent.id) && (!em || String(s?.email || '').toLowerCase() !== em));
+return [createdStudent, ...filtered];
+});
+const firstSync = await syncStudentProfileImmediately(createdStudent).catch((err) => ({ ok: false, error: err?.message || 'sync error' }));
+if (!firstSync?.ok && supabaseClient) {
+await new Promise((r) => setTimeout(r, 600));
+const retrySync = await syncStudentProfileImmediately(createdStudent).catch((err) => ({ ok: false, error: err?.message || 'retry error' }));
+if (!retrySync?.ok) {
+console.warn('[MRA] student_profiles sync retry failed:', retrySync?.error);
+}
+}
 setStudent(createdStudent);
 notify('تم إنشاء حسابك وحفظ بياناتك بنجاح!');
 };
@@ -6360,6 +6483,8 @@ setVoucherFeedback({ type: '', text: '' });
 }, 1100);
 };
 if (supabaseClient) {
+if (isRedeemingCode) return;
+setIsRedeemingCode(true);
 try {
 let rpcData = null;
 let rpcErr = null;
@@ -6384,6 +6509,7 @@ rpcData = primaryRpc.data;
 rpcErr = primaryRpc.error;
 }
 if (rpcErr) {
+console.warn('[MRA] voucher redeem error:', rpcErr.message || rpcErr);
 setVoucherFeedback({ type: 'error', text: 'تعذر التحقق من الكود الآن. حاول مرة أخرى بعد قليل.' });
 return;
 }
@@ -6404,8 +6530,11 @@ text: 'استجابة غير متوقعة من السيرفر أثناء تفع�
 });
 return;
 } catch (err) {
+console.warn('[MRA] voucher redeem exception:', err?.message || err);
 setVoucherFeedback({ type: 'error', text: 'تعذر الاتصال بالسيرفر للتحقق من الكود، حاول مرة أخرى.' });
 return;
+} finally {
+setIsRedeemingCode(false);
 }
 return;
 }
@@ -6968,12 +7097,27 @@ if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetMail)) {
 setLoginError('اكتب بريدك الإلكتروني أولاً ثم اضغط على نسيت كلمة المرور.');
 return;
 }
-const { error: resetErr } = await supabaseClient.auth.resetPasswordForEmail(targetMail);
+try {
+const { data: rateRes } = await supabaseClient.rpc('check_password_reset_rate_rpc', { p_email: targetMail });
+if (rateRes && rateRes.allowed === false) {
+setLoginError(`⏳ تم تجاوز الحد المسموح لطلبات استعادة كلمة المرور. حاول بعد ${rateRes.wait_minutes || 60} دقيقة.`);
+return;
+}
+} catch (_) {}
+const resetRedirect =
+typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.href || '')
+? window.location.origin + window.location.pathname
+: undefined;
+const { error: resetErr } = await supabaseClient.auth.resetPasswordForEmail(
+targetMail,
+resetRedirect ? { redirectTo: resetRedirect } : undefined
+);
 if (resetErr) {
-setLoginError('تعذر إرسال رابط الاستعادة الآن. حاول مرة أخرى بعد قليل.');
+console.warn('[MRA] password reset error:', resetErr.message || resetErr);
+setLoginError('تعذر إرسال طلب الاستعادة الآن. حاول مرة أخرى بعد قليل.');
 } else {
 setLoginError('');
-notify('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني ✓');
+notify('إذا كان البريد مسجلاً لدينا، فقد تم إرسال رابط استعادة كلمة المرور إليه ✓');
 }
 }}
 className="text-xs font-bold text-cyan-400 hover:underline cursor-pointer"
@@ -7270,6 +7414,39 @@ className={`p-4 rounded-3xl border space-y-4 ${
 <p className="text-[11px] font-mono text-slate-300">📱 الطالب: {student.studentPhone}</p>
 <p className="text-[11px] font-mono text-cyan-300">👨‍👩‍👦 ولي الأمر: {student.parentPhone}</p>
 <p className="text-[11px] font-mono text-amber-400 font-bold pt-1">الكود: {student.studentCode}</p>
+{supabaseClient && (
+<button
+type="button"
+onClick={async () => {
+try {
+const redirectTo =
+typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.href || '')
+? window.location.origin + window.location.pathname
+: undefined;
+if (typeof supabaseClient.auth.linkIdentity === 'function') {
+const { error: linkErr } = await supabaseClient.auth.linkIdentity({
+provider: 'google',
+options: redirectTo ? { redirectTo } : undefined
+});
+if (linkErr) {
+notify(`⚠️ يتطلب تفعيل Google OAuth من لوحة Supabase Auth أولاً (${sanitizeText(linkErr.message || '', 90)})`);
+}
+} else {
+notify('⚠️ إصدار المصادقة الحالي لا يدعم linkIdentity — فعّل Google OAuth في Supabase.');
+}
+} catch (gErr) {
+notify(`⚠️ تعذر بدء ربط Google حالياً: ${sanitizeText(gErr?.message || '', 90)}`);
+}
+}}
+className={`mt-2 w-full py-2 px-3 rounded-xl text-[11px] font-extrabold border cursor-pointer transition-all ${
+student.googleLinked
+? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+: 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-200'
+}`}
+>
+{student.googleLinked ? '✓ حساب Google مربوط ومؤمّن' : '🔐 ربط حساب Google لحماية الحساب'}
+</button>
+)}
 </div>
 <nav className="space-y-1.5">
 <button
@@ -7474,6 +7651,28 @@ e.target.value = '';
 {mySubmissionsForActiveRoom[0].submittedAt}
 </span>
 </div>
+{(mySubmissionsForActiveRoom[0].teacherGrade || mySubmissionsForActiveRoom[0].teacherNote || (mySubmissionsForActiveRoom[0].reviewStatus && mySubmissionsForActiveRoom[0].reviewStatus !== 'pending')) && (
+<div className="p-3 rounded-xl bg-slate-900 border border-cyan-500/35 space-y-1.5 text-xs">
+<div className="flex flex-wrap items-center justify-between gap-2">
+<span className="font-extrabold text-cyan-300">👨‍🏫 تقييم المستر على واجبك</span>
+<span className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+mySubmissionsForActiveRoom[0].reviewStatus === 'approved'
+? 'bg-emerald-500/20 text-emerald-300'
+: mySubmissionsForActiveRoom[0].reviewStatus === 'needs_revision'
+? 'bg-amber-500/20 text-amber-300'
+: 'bg-slate-800 text-slate-300'
+}`}>
+{mySubmissionsForActiveRoom[0].reviewStatus === 'approved' ? '✓ مقبول' : mySubmissionsForActiveRoom[0].reviewStatus === 'needs_revision' ? '↻ يحتاج مراجعة' : 'قيد المراجعة'}
+</span>
+</div>
+{mySubmissionsForActiveRoom[0].teacherGrade && (
+<p className="text-emerald-300 font-bold">الدرجة: {mySubmissionsForActiveRoom[0].teacherGrade}</p>
+)}
+{mySubmissionsForActiveRoom[0].teacherNote && (
+<p className="text-slate-200 leading-relaxed">{mySubmissionsForActiveRoom[0].teacherNote}</p>
+)}
+</div>
+)}
 <div className="rounded-2xl overflow-hidden border border-slate-800 bg-black/50">
 <CoverThumbnail
 src={mySubmissionsForActiveRoom[0].imageUrl}
@@ -8040,8 +8239,8 @@ className="w-full text-center font-mono text-base uppercase px-4 py-3 rounded-xl
 {voucherFeedback.text}
 </p>
 )}
-<button type="submit" className="w-full py-3 rounded-xl bg-emerald-600 text-white font-extrabold text-xs cursor-pointer">
-تفعيل الآن
+<button type="submit" disabled={isRedeemingCode} className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer disabled:opacity-60 disabled:cursor-wait">
+{isRedeemingCode ? 'جارٍ التحقق والتفعيل...' : 'تفعيل الآن'}
 </button>
 </form>
 </div>
@@ -8644,6 +8843,9 @@ isRemoteRecovery,
 onTriggerFloodLock,
 onTeacherAuthenticatedChange,
 onBackToRoleSelect,
+onRefreshStudents,
+isSyncingStudents = false,
+studentsSyncError = '',
 previewAdmin = false
 }) {
 const [isTeacherLoggedIn, setIsTeacherLoggedIn] = useState(() => Boolean(previewAdmin));
@@ -8678,6 +8880,7 @@ const [showTeacherNewPass, setShowTeacherNewPass] = useState(false);
 const [whatsappAuthorized, setWhatsappAuthorized] = useState(true);
 const [photoLoadError, setPhotoLoadError] = useState(false);
 const [selectedDivisionId, setSelectedDivisionId] = useState('div-1');
+const [studentDivisionFilter, setStudentDivisionFilter] = useState('all');
 const currentDivision =
 CURRICULUM_DIVISIONS.find((d) => d.id === selectedDivisionId) || CURRICULUM_DIVISIONS[0];
 const [months, setMonths] = useSecurePersistentState('mra_admin_months', INITIAL_ADMIN_MONTHS);
@@ -8701,6 +8904,208 @@ const [unbindingStudentId, setUnbindingStudentId] = useState(null);
 const [newHwRoomTitle, setNewHwRoomTitle] = useState('');
 const [selectedAdminHwRoomId, setSelectedAdminHwRoomId] = useState(null);
 const [previewHwSubmission, setPreviewHwSubmission] = useState(null);
+const [hwEvalGrade, setHwEvalGrade] = useState('');
+const [hwEvalNote, setHwEvalNote] = useState('');
+const [hwEvalStatus, setHwEvalStatus] = useState('approved');
+const [isSavingHwEval, setIsSavingHwEval] = useState(false);
+const [isServerSearchingStudents, setIsServerSearchingStudents] = useState(false);
+const [editingLecture, setEditingLecture] = useState(null);
+const [editingQuiz, setEditingQuiz] = useState(null);
+const [isSavingContentEdit, setIsSavingContentEdit] = useState(false);
+const handleServerSearchStudents = async () => {
+const q = sanitizeText(studentSearchQuery, 60).trim();
+if (!supabaseClient || q.length < 2 || isServerSearchingStudents) return;
+setIsServerSearchingStudents(true);
+try {
+const safePattern = q.replace(/[%_,()]/g, '');
+if (!safePattern) return;
+const { data: rows, error } = await supabaseClient
+.from('student_profiles')
+.select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs, updated_at')
+.or(`full_name.ilike.%${safePattern}%,email.ilike.%${safePattern}%,student_phone.ilike.%${safePattern}%,parent_phone.ilike.%${safePattern}%,student_code.ilike.%${safePattern}%`)
+.limit(50);
+if (error) {
+showToast(`⚠️ تعذر البحث في السيرفر: ${sanitizeText(error.message || '', 100)}`);
+return;
+}
+if (!Array.isArray(rows) || rows.length === 0) {
+showToast(`لم يتم العثور على طلاب إضافيين في السيرفر للبحث "${q}".`);
+return;
+}
+setStudents((prev) => {
+const byKey = new Map();
+(Array.isArray(prev) ? prev : []).forEach((s) => {
+if (!s) return;
+const k = String(s.email || '').trim().toLowerCase() || (s.id ? `uid:${s.id}` : '');
+if (k) byKey.set(k, s);
+});
+rows.forEach((p) => {
+const em = String(p.email || '').trim().toLowerCase();
+const k = em || (p.user_id ? `uid:${p.user_id}` : '');
+if (!k) return;
+const old = byKey.get(k) || {};
+const serverLogs = Array.isArray(p.lecture_logs) ? p.lecture_logs : (old.lectureLogs || []);
+byKey.set(k, {
+...old,
+id: p.user_id || old.id || Date.now(),
+fullName: p.full_name || old.fullName || '',
+email: p.email || old.email || '',
+studentPhone: p.student_phone || old.studentPhone || '',
+parentPhone: p.parent_phone || old.parentPhone || '',
+divisionId: p.division_id || old.divisionId || 'div-1',
+studentCode: p.student_code || old.studentCode || '',
+boundDevice: p.bound_device ?? null,
+lecturesWatched: Math.max(Number(p.lectures_watched) || 0, serverLogs.length),
+totalQuizPoints: Number(p.total_quiz_points) ?? old.totalQuizPoints ?? 0,
+lectureLogs: serverLogs,
+updatedAt: p.updated_at || old.updatedAt || ''
+});
+});
+return Array.from(byKey.values());
+});
+showToast(`✅ تم جلب ${rows.length} نتيجة مطابقة من قاعدة البيانات.`);
+} finally {
+setIsServerSearchingStudents(false);
+}
+};
+const handleSaveLectureEdit = async (e) => {
+e.preventDefault();
+if (!editingLecture || isSavingContentEdit) return;
+const cleanTitle = sanitizeText(editingLecture.title || '', 140).trim();
+if (!cleanTitle) return;
+const cleanTopic = sanitizeText(editingLecture.topic || '', 180).trim();
+const cleanDuration = sanitizeText(editingLecture.duration || '45 دقيقة', 40).trim();
+const cleanVideoUrl = sanitizeUrl(editingLecture.videoUrl || '');
+const cleanDocTitle = sanitizeText(editingLecture.docTitle || '', 120).trim();
+const cleanDocUrl = sanitizeUrl(editingLecture.docUrl || '');
+setIsSavingContentEdit(true);
+try {
+if (supabaseClient) {
+const { error } = await supabaseClient
+.from('lectures')
+.update({
+title: cleanTitle,
+topic: cleanTopic,
+duration: cleanDuration,
+video_url: cleanVideoUrl,
+doc_title: cleanDocTitle,
+doc_url: cleanDocUrl
+})
+.eq('id', String(editingLecture.id));
+if (error) {
+showToast(`⛔ تعذر حفظ تعديل المحاضرة على السيرفر: ${sanitizeText(error.message || '', 120)}`);
+return;
+}
+}
+const updatedFields = {
+title: cleanTitle,
+topic: cleanTopic,
+duration: cleanDuration,
+videoUrl: cleanVideoUrl,
+docTitle: cleanDocTitle,
+docUrl: cleanDocUrl
+};
+setLectures((prev) => prev.map((item) => (item.id === editingLecture.id ? { ...item, ...updatedFields } : item)));
+if (setMonthsData) {
+setMonthsData((prev) =>
+prev.map((m) => ({
+...m,
+lectures: (m.lectures || []).map((item) => (item.id === editingLecture.id ? { ...item, ...updatedFields } : item))
+}))
+);
+}
+setEditingLecture(null);
+showToast('✅ تم تعديل بيانات المحاضرة بنجاح دون المساس بسجلات مشاهدة الطلاب.');
+} finally {
+setIsSavingContentEdit(false);
+}
+};
+const handleSaveQuizEdit = async (e) => {
+e.preventDefault();
+if (!editingQuiz || isSavingContentEdit) return;
+const cleanTitle = sanitizeText(editingQuiz.title || '', 140).trim();
+if (!cleanTitle) return;
+const cleanDur = normalizeBoundedInt(editingQuiz.durationMinutes, 1, 180, 15);
+setIsSavingContentEdit(true);
+try {
+if (supabaseClient) {
+const { error } = await supabaseClient
+.from('quizzes')
+.update({
+title: cleanTitle,
+duration_minutes: cleanDur
+})
+.eq('id', String(editingQuiz.id));
+if (error) {
+showToast(`⛔ تعذر حفظ تعديل الكويز على السيرفر: ${sanitizeText(error.message || '', 120)}`);
+return;
+}
+}
+setQuizzes((prev) => prev.map((item) => (item.id === editingQuiz.id ? { ...item, title: cleanTitle, durationMinutes: cleanDur } : item)));
+if (setMonthsData) {
+setMonthsData((prev) =>
+prev.map((m) => ({
+...m,
+quizzes: (m.quizzes || []).map((item) => (item.id === editingQuiz.id ? { ...item, title: cleanTitle, durationMinutes: cleanDur } : item))
+}))
+);
+}
+setEditingQuiz(null);
+showToast('✅ تم تعديل عنوان ومدة الكويز بأمان مع الحفاظ على محاولات ودرجات الطلاب.');
+} finally {
+setIsSavingContentEdit(false);
+}
+};
+useEffect(() => {
+if (previewHwSubmission) {
+setHwEvalGrade(previewHwSubmission.teacherGrade || '');
+setHwEvalNote(previewHwSubmission.teacherNote || '');
+setHwEvalStatus(previewHwSubmission.reviewStatus || 'approved');
+}
+}, [previewHwSubmission?.id]);
+const handleSaveHomeworkEvaluation = async (e) => {
+e.preventDefault();
+if (!previewHwSubmission || isSavingHwEval) return;
+setIsSavingHwEval(true);
+const cleanGrade = sanitizeText(hwEvalGrade, 40).trim();
+const cleanNote = sanitizeText(hwEvalNote, 500).trim();
+const cleanStatus = ['pending', 'approved', 'needs_revision'].includes(hwEvalStatus) ? hwEvalStatus : 'approved';
+const nowIso = new Date().toISOString();
+try {
+if (supabaseClient) {
+let { error } = await supabaseClient
+.from('homework_submissions')
+.update({ teacher_grade: cleanGrade, teacher_note: cleanNote, review_status: cleanStatus, reviewed_at: nowIso })
+.eq('id', String(previewHwSubmission.id));
+if (error && /column|teacher_grade|review_status|reviewed_at/i.test(String(error.message || ''))) {
+const fallbackUpd = await supabaseClient
+.from('homework_submissions')
+.update({ teacher_note: cleanGrade ? `[الدرجة: ${cleanGrade}] ${cleanNote}`.trim() : cleanNote })
+.eq('id', String(previewHwSubmission.id));
+error = fallbackUpd.error;
+}
+if (error) {
+showToast(`⛔ تعذر حفظ تقييم الواجب على السيرفر: ${sanitizeText(error.message || '', 120)}`);
+return;
+}
+}
+const updatedFields = {
+teacherGrade: cleanGrade,
+teacherNote: cleanNote,
+reviewStatus: cleanStatus,
+reviewedAt: new Date(nowIso).toLocaleString('ar-EG')
+};
+setHomeworkSubmissions((prev) =>
+(Array.isArray(prev) ? prev : []).map((sub) =>
+String(sub.id) === String(previewHwSubmission.id) ? { ...sub, ...updatedFields } : sub
+)
+);
+setPreviewHwSubmission((prev) => (prev ? { ...prev, ...updatedFields } : prev));
+showToast('✅ تم حفظ تقييم وملاحظة المستر على واجب الطالب بنجاح.');
+} finally {
+setIsSavingHwEval(false);
+}
+};
 const [studentSearchQuery, setStudentSearchQuery] = useState('');
 const [pageCounts, setPageCounts] = useState({});
 const PAGE_STEP = 30;
@@ -9052,14 +9457,23 @@ const em = String(s.email || '').toLowerCase();
 return subs.includes(activeMonth.id) || (em && usedEmailsInActiveMonth.has(em));
 });
 const divisionStudents = allDivisionStudents;
-const filteredDivisionStudents = divisionStudents.filter((st) => {
+const visibleStudentsForTab =
+studentDivisionFilter === 'all'
+? safeStudents
+: studentDivisionFilter === 'selected'
+? divisionStudents
+: safeStudents.filter((s) => s.divisionId === studentDivisionFilter);
+const filteredDivisionStudents = visibleStudentsForTab.filter((st) => {
 const q = sanitizeText(studentSearchQuery, 60).trim().toLowerCase();
 if (!q) return true;
+const divMeta = CURRICULUM_DIVISIONS.find((d) => d.id === st.divisionId);
 return (
 (st.fullName || '').toLowerCase().includes(q) ||
+(st.email || '').toLowerCase().includes(q) ||
 (st.studentPhone || '').includes(q) ||
 (st.parentPhone || '').includes(q) ||
-(st.studentCode || '').toLowerCase().includes(q)
+(st.studentCode || '').toLowerCase().includes(q) ||
+(divMeta?.title || '').toLowerCase().includes(q)
 );
 });
 const monthLectures = safeLectures.filter(
@@ -9869,11 +10283,20 @@ createdAt: r.created_at ? new Date(r.created_at).toLocaleDateString('ar-EG') : (
 });
 });
 }
-const { data: subsData, error: subsErr } = await supabaseClient
+let { data: subsData, error: subsErr } = await supabaseClient
 .from('homework_submissions')
-.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, created_at')
+.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, teacher_grade, review_status, reviewed_at, created_at')
 .order('created_at', { ascending: false })
 .limit(500);
+if (subsErr && /column|teacher_grade|review_status|reviewed_at/i.test(String(subsErr.message || ''))) {
+const fbAdminSubs = await supabaseClient
+.from('homework_submissions')
+.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, created_at')
+.order('created_at', { ascending: false })
+.limit(500);
+subsData = fbAdminSubs.data;
+subsErr = fbAdminSubs.error;
+}
 if (!subsErr && Array.isArray(subsData) && active) {
 const roomTitleById = new Map((roomsData || []).map((r) => [r.id, r.title]));
 setHomeworkSubmissions(
@@ -9887,6 +10310,10 @@ studentName: s.student_name,
 studentPhone: s.student_phone || '',
 imageUrl: s.image_url || '',
 fileName: s.file_name || '',
+teacherNote: s.teacher_note || '',
+teacherGrade: s.teacher_grade || '',
+reviewStatus: s.review_status || 'pending',
+reviewedAt: s.reviewed_at ? new Date(s.reviewed_at).toLocaleString('ar-EG') : '',
 submittedAt: s.created_at ? new Date(s.created_at).toLocaleString('ar-EG') : ''
 }))
 );
@@ -10477,9 +10904,11 @@ isActive
 </div>
 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 mra-stagger">
 <div className="mra-kpi-card p-4 rounded-2xl bg-slate-900/95 border border-slate-800">
-<span className="text-[11px] text-slate-400 font-bold block">طلاب ({currentDivision.title})</span>
-<span className="text-2xl font-black text-emerald-400 font-mono"><AnimatedNumber value={divisionStudents.length} /></span>
-<span className="text-[10px] text-cyan-300 font-bold block mt-0.5">مشتركو الشهر: <AnimatedNumber value={monthSubscribedStudents.length} /></span>
+<span className="text-[11px] text-slate-400 font-bold block">إجمالي طلاب المنصة</span>
+<span className="text-2xl font-black text-emerald-400 font-mono"><AnimatedNumber value={safeStudents.length} /></span>
+<span className="text-[10px] text-cyan-300 font-bold block mt-0.5">
+{currentDivision.title}: <AnimatedNumber value={divisionStudents.length} /> • مشتركو الشهر: <AnimatedNumber value={monthSubscribedStudents.length} />
+</span>
 </div>
 <div className="mra-kpi-card p-4 rounded-2xl bg-slate-900/95 border border-slate-800">
 <span className="text-[11px] text-slate-400 font-bold block">محاضرات الشهر</span>
@@ -10492,6 +10921,52 @@ isActive
 <div className="mra-kpi-card p-4 rounded-2xl bg-slate-900/95 border border-slate-800">
 <span className="text-[11px] text-slate-400 font-bold block">واجبات مستلمة</span>
 <span className="text-2xl font-black text-purple-400 font-mono"><AnimatedNumber value={totalDivisionSubmissionsCount} /></span>
+</div>
+</div>
+<div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+<div className="flex flex-wrap items-center justify-between gap-2">
+<h3 className="text-xs font-extrabold text-cyan-300">📊 توزيع الطلاب المسجلين حسب المرحلة الدراسية (بيانات حية من قاعدة البيانات)</h3>
+{typeof onRefreshStudents === 'function' && (
+<button
+type="button"
+disabled={isSyncingStudents}
+onClick={() => onRefreshStudents()}
+className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+>
+{isSyncingStudents ? 'جارٍ التحديث...' : '↻ تحديث الآن'}
+</button>
+)}
+</div>
+{studentsSyncError && (
+<div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[11px] font-bold">
+⚠️ تعذر تحديث بيانات الطلاب من السيرفر: {studentsSyncError}
+</div>
+)}
+<div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 mra-stagger">
+{CURRICULUM_DIVISIONS.map((div) => {
+const cnt = safeStudents.filter((s) => s.divisionId === div.id).length;
+const isCur = div.id === selectedDivisionId;
+return (
+<button
+key={div.id}
+type="button"
+onClick={() => {
+setSelectedDivisionId(div.id);
+setStudentDivisionFilter(div.id);
+setActiveTab('students');
+}}
+className={`p-3 rounded-2xl border text-right cursor-pointer mra-card-interactive ${
+isCur ? 'bg-emerald-500/15 border-emerald-400/50' : 'bg-slate-950/90 border-slate-800'
+}`}
+>
+<span className="text-[11px] font-extrabold text-slate-300 block truncate">{div.title}</span>
+<span className="text-[10px] text-slate-500 block truncate">{div.subtitle}</span>
+<span className="text-lg font-black text-emerald-400 font-mono mt-1 block">
+<AnimatedNumber value={cnt} /> <span className="text-[10px] font-normal text-slate-400">طالب</span>
+</span>
+</button>
+);
+})}
 </div>
 </div>
 {safeIssuedCertificates.length > 0 && (
@@ -11419,10 +11894,18 @@ className="w-full py-3.5 rounded-2xl bg-gradient-to-l from-emerald-500 to-cyan-6
 ) : (
 monthLectures.map((lec) => (
 <div key={lec.id} className="p-4 rounded-2xl bg-slate-900/95 border border-slate-800 space-y-1.5">
-<div className="flex items-center justify-between">
+<div className="flex items-center justify-between gap-2">
 <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[11px] font-bold">
 {currentDivision.title} • {activeMonth.name}
 </span>
+<div className="flex items-center gap-1.5">
+<button
+type="button"
+onClick={() => setEditingLecture({ ...lec })}
+className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-[11px] font-extrabold cursor-pointer"
+>
+✏️ تعديل
+</button>
 <button
 type="button"
 onClick={async () => {
@@ -11465,6 +11948,7 @@ className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 
 <Trash2 className="w-3.5 h-3.5" />
 <span>حذف</span>
 </button>
+</div>
 </div>
 <h4 className="font-extrabold text-sm">{lec.title}</h4>
 <div className="flex flex-wrap gap-2 text-[11px]">
@@ -11786,6 +12270,13 @@ monthQuizzes.map((qz) => (
 </span>
 <button
 type="button"
+onClick={() => setEditingQuiz({ ...qz })}
+className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-[11px] font-extrabold cursor-pointer"
+>
+✏️ تعديل
+</button>
+<button
+type="button"
 onClick={async () => {
 if (!window.confirm(`هل أنت متأكد من حذف "${qz.title}" نهائياً من عندك ومن عند الطلاب؟`)) return;
 setQuizzes((prev) => prev.filter((item) => item.id !== qz.id));
@@ -11989,18 +12480,42 @@ className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border bor
 <div>
 <h2 className="text-lg font-extrabold">سجل بيانات الطلاب وأرقام أولياء الأمور</h2>
 <p className="text-xs text-slate-400">
-إجمالي طلاب ({currentDivision.title}): {divisionStudents.length} طالب • مشتركو ({activeMonth.name}): {monthSubscribedStudents.length} طالب
+إجمالي طلاب المنصة: <strong className="text-emerald-400">{safeStudents.length}</strong> طالب • المعروض حالياً: <strong className="text-cyan-300">{filteredDivisionStudents.length}</strong> • مشتركو ({activeMonth.name}): {monthSubscribedStudents.length}
 </p>
 </div>
 </div>
-<div className="relative w-full sm:w-80">
+<div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+<select
+value={studentDivisionFilter}
+onChange={(e) => setStudentDivisionFilter(e.target.value)}
+aria-label="تصفية حسب المرحلة الدراسية"
+className="px-3 py-2.5 rounded-2xl bg-slate-950 border border-slate-700 text-xs font-bold text-white outline-none focus:border-cyan-400"
+>
+<option value="all">جميع المراحل ({safeStudents.length})</option>
+{CURRICULUM_DIVISIONS.map((div) => (
+<option key={div.id} value={div.id}>
+{div.title} {div.subtitle} ({safeStudents.filter((s) => s.divisionId === div.id).length})
+</option>
+))}
+</select>
+{typeof onRefreshStudents === 'function' && (
+<button
+type="button"
+disabled={isSyncingStudents}
+onClick={() => onRefreshStudents()}
+className="px-3.5 py-2.5 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+>
+{isSyncingStudents ? 'جارٍ التحديث...' : '↻ تحديث'}
+</button>
+)}
+<div className="relative flex-1 sm:w-72">
 <Search className="w-4 h-4 text-cyan-400 absolute right-3.5 top-3.5 pointer-events-none" />
 <input
 type="text"
 maxLength={60}
 value={studentSearchQuery}
 onChange={(e) => setStudentSearchQuery(e.target.value)}
-placeholder="ابحث بالاسم، رقم الطالب، رقم ولي الأمر، أو الكود..."
+placeholder="ابحث بالاسم، الإيميل، الهاتف، أو الكود..."
 className="w-full pr-10 pl-8 py-2.5 rounded-2xl bg-slate-950 border border-cyan-500/40 focus:border-emerald-400 text-xs text-white outline-none"
 />
 {studentSearchQuery && (
@@ -12013,13 +12528,30 @@ className="absolute left-2.5 top-2.5 text-slate-400 hover:text-white cursor-poin
 </button>
 )}
 </div>
+{supabaseClient && studentSearchQuery.trim().length >= 2 && (
+<button
+type="button"
+disabled={isServerSearchingStudents}
+onClick={handleServerSearchStudents}
+title="البحث في جميع سجلات قاعدة البيانات حتى بعد أول 1000 طالب"
+className="px-3 py-2.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+>
+{isServerSearchingStudents ? 'جارٍ البحث...' : '🔍 بحث بالسيرفر'}
+</button>
+)}
 </div>
+</div>
+{studentsSyncError && (
+<div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold">
+⚠️ خطأ في جلب بيانات الطلاب من Supabase: {studentsSyncError}
+</div>
+)}
 <div className="overflow-x-auto">
 <table className="w-full text-right text-xs">
 <thead>
 <tr className="border-b border-slate-800 text-slate-400">
 <th className="py-3 px-2">الكود</th>
-<th className="py-3 px-2">الاسم</th>
+<th className="py-3 px-2">الاسم والبريد والمرحلة</th>
 <th className="py-3 px-2">رقم الطالب</th>
 <th className="py-3 px-2">رقم ولي الأمر</th>
 <th className="py-3 px-2">حضور المحاضرات ونسبة المشاهدة</th>
@@ -12029,19 +12561,47 @@ className="absolute left-2.5 top-2.5 text-slate-400 hover:text-white cursor-poin
 <tbody className="divide-y divide-slate-800">
 {filteredDivisionStudents.length === 0 ? (
 <tr>
-<td colSpan={6} className="py-8 text-center text-slate-400 font-bold">
-{studentSearchQuery
-? `لا توجد نتائج مطابقة لبحثك "${studentSearchQuery}"`
-: 'لا يوجد طلاب مسجلون في هذه السنة الدراسية حتى الآن.'}
+<td colSpan={6} className="py-6 px-3 text-center text-slate-400 font-bold">
+{isSyncingStudents && !studentSearchQuery ? (
+<SkeletonRows rows={4} />
+) : studentSearchQuery ? (
+`لا توجد نتائج مطابقة لبحثك "${studentSearchQuery}"`
+) : (
+'لا يوجد طلاب مسجلون في هذا الفلتر حتى الآن.'
+)}
 </td>
 </tr>
 ) : (
-pgSlice('students_' + selectedDivisionId, filteredDivisionStudents).map((st) => (
-<tr key={st.id} className="mra-table-row hover:bg-slate-950/60">
-<td className="py-3 px-2 font-mono text-cyan-400 font-bold">{st.studentCode}</td>
-<td className="py-3 px-2 font-bold">{st.fullName}</td>
-<td className="py-3 px-2 font-mono" dir="ltr">{st.studentPhone}</td>
-<td className="py-3 px-2 font-mono text-emerald-300" dir="ltr">{st.parentPhone}</td>
+pgSlice('students_' + studentDivisionFilter, filteredDivisionStudents).map((st) => {
+const stDivObj = CURRICULUM_DIVISIONS.find((d) => d.id === st.divisionId);
+const stSubsCount = Array.isArray(st.subscribedMonths) ? st.subscribedMonths.length : 0;
+return (
+<tr key={st.id || st.email} className="mra-table-row hover:bg-slate-950/60">
+<td className="py-3 px-2 font-mono text-cyan-400 font-bold">{st.studentCode || '—'}</td>
+<td className="py-3 px-2 space-y-1">
+<div className="font-bold text-white">{st.fullName || 'طالب بدون اسم'}</div>
+{st.email && <div className="text-[11px] font-mono text-slate-400" dir="ltr">{st.email}</div>}
+<div className="flex flex-wrap items-center gap-1 pt-0.5">
+<span className="px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 text-[10px] font-bold">
+{stDivObj ? `${stDivObj.title} ${stDivObj.subtitle}` : (st.divisionId || 'غير محدد')}
+</span>
+<span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${st.boundDevice ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-300'}`}>
+{st.boundDevice ? 'نشط • جهاز مربوط' : 'نشط'}
+</span>
+{stSubsCount > 0 && (
+<span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-bold">
+{stSubsCount} شهر مشترك
+</span>
+)}
+</div>
+{st.updatedAt && (
+<div className="text-[10px] text-slate-500">
+آخر تحديث: {new Date(st.updatedAt).toLocaleDateString('ar-EG')}
+</div>
+)}
+</td>
+<td className="py-3 px-2 font-mono" dir="ltr">{st.studentPhone || '—'}</td>
+<td className="py-3 px-2 font-mono text-emerald-300" dir="ltr">{st.parentPhone || '—'}</td>
 <td className="py-3 px-2 align-top">
 {(() => {
 const logs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
@@ -12097,9 +12657,20 @@ try {
 if (supabaseClient) {
 let serverOk = false;
 let lastErr = '';
+const validUuid = typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id) ? st.id : null;
+if (validUuid) {
+try {
+const { data: secRes, error: secErr } = await supabaseClient.rpc('unbind_student_security_rpc', {
+p_student_user_id: validUuid,
+p_reset_google: false
+});
+if (!secErr && secRes && secRes.ok === true) serverOk = true;
+} catch (_) {}
+}
+if (!serverOk) {
 try {
 const { data: rpcRes, error: rpcErr } = await supabaseClient.rpc('unbind_student_device_rpc', {
-p_student_user_id: typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id) ? st.id : null,
+p_student_user_id: validUuid,
 p_student_email: st.email || null
 });
 if (!rpcErr && rpcRes && rpcRes.ok === true) {
@@ -12108,6 +12679,7 @@ serverOk = true;
 lastErr = rpcErr.message || '';
 }
 } catch (_) {}
+}
 if (!serverOk) {
 let query = supabaseClient.from('student_profiles').update({ bound_device: null, updated_at: new Date().toISOString() });
 if (typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id)) {
@@ -12141,6 +12713,34 @@ className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border
 >
 {unbindingStudentId === st.id ? 'جارٍ الفك...' : '🔓 فك الجهاز'}
 </button>
+{supabaseClient && typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id) && (
+<button
+type="button"
+disabled={unbindingStudentId === st.id}
+title="استرداد الحساب وإعادة السماح للطالب بربط حساب Google جديد"
+onClick={async () => {
+if (!window.confirm(`هل تأكدت من هوية الطالب (${st.fullName}) وتريد فك ربط Google والجهاز لتمكينه من الربط مجدداً؟`)) return;
+setUnbindingStudentId(st.id);
+try {
+const { data: recRes, error: recErr } = await supabaseClient.rpc('unbind_student_security_rpc', {
+p_student_user_id: st.id,
+p_reset_google: true
+});
+if (recErr || !recRes?.ok) {
+showToast(`⚠️ يتطلب تنفيذ ملف 007_GOOGLE_OAUTH_AND_SESSION_LOCK.sql أولاً (${sanitizeText(recErr?.message || '', 90)})`);
+return;
+}
+setStudents((prev) => prev.map((item) => (item.id === st.id ? { ...item, boundDevice: null, googleLinked: false } : item)));
+showToast(`🔐 تم فك ربط Google والجهاز للطالب (${st.fullName}) بنجاح.`);
+} finally {
+setUnbindingStudentId(null);
+}
+}}
+className="px-2.5 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+>
+🔐 استرداد Google
+</button>
+)}
 <button
 type="button"
 onClick={async () => {
@@ -12171,11 +12771,12 @@ className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white
 </div>
 </td>
 </tr>
-))
+);
+})
 )}
 </tbody>
 </table>
-{pgMore('students_' + selectedDivisionId, filteredDivisionStudents)}
+{pgMore('students_' + studentDivisionFilter, filteredDivisionStudents)}
 </div>
 </div>
 )}
@@ -12560,6 +13161,61 @@ className="w-5 h-5 accent-emerald-500"
 )}
 </main>
 </div>
+{editingLecture && (
+<div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 mra-modal-backdrop">
+<div className="w-full max-w-lg bg-slate-900 border border-cyan-500/40 rounded-3xl p-6 text-white space-y-4 shadow-2xl mra-modal-panel">
+<div className="flex items-center justify-between">
+<h3 className="font-extrabold text-base text-cyan-300">✏️ تعديل بيانات المحاضرة</h3>
+<button type="button" onClick={() => setEditingLecture(null)} className="text-slate-400 hover:text-white cursor-pointer">
+<X className="w-5 h-5" />
+</button>
+</div>
+<form onSubmit={handleSaveLectureEdit} className="space-y-3">
+<input type="text" required maxLength={140} value={editingLecture.title || ''} onChange={(e) => setEditingLecture((p) => ({ ...p, title: e.target.value }))} placeholder="عنوان المحاضرة" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<input type="text" maxLength={180} value={editingLecture.topic || ''} onChange={(e) => setEditingLecture((p) => ({ ...p, topic: e.target.value }))} placeholder="وصف / موضوع المحاضرة" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<input type="text" maxLength={40} value={editingLecture.duration || ''} onChange={(e) => setEditingLecture((p) => ({ ...p, duration: e.target.value }))} placeholder="المدة (مثال: 45 دقيقة)" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<input type="text" maxLength={500} dir="ltr" value={editingLecture.videoUrl || ''} onChange={(e) => setEditingLecture((p) => ({ ...p, videoUrl: e.target.value }))} placeholder="رابط الفيديو" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<input type="text" maxLength={120} value={editingLecture.docTitle || ''} onChange={(e) => setEditingLecture((p) => ({ ...p, docTitle: e.target.value }))} placeholder="عنوان الملزمة (اختياري)" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<input type="text" maxLength={500} dir="ltr" value={editingLecture.docUrl || ''} onChange={(e) => setEditingLecture((p) => ({ ...p, docUrl: e.target.value }))} placeholder="رابط الملزمة PDF (اختياري)" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<div className="flex gap-2 pt-2">
+<button type="submit" disabled={isSavingContentEdit} className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer disabled:opacity-60">
+{isSavingContentEdit ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+</button>
+<button type="button" onClick={() => setEditingLecture(null)} className="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs cursor-pointer">
+إلغاء
+</button>
+</div>
+</form>
+</div>
+</div>
+)}
+{editingQuiz && (
+<div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 mra-modal-backdrop">
+<div className="w-full max-w-md bg-slate-900 border border-cyan-500/40 rounded-3xl p-6 text-white space-y-4 shadow-2xl mra-modal-panel">
+<div className="flex items-center justify-between">
+<h3 className="font-extrabold text-base text-cyan-300">✏️ تعديل بيانات الكويز</h3>
+<button type="button" onClick={() => setEditingQuiz(null)} className="text-slate-400 hover:text-white cursor-pointer">
+<X className="w-5 h-5" />
+</button>
+</div>
+<p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5">
+🛡️ حفاظاً على عدالة درجات المحاولات السابقة، يُسمح هنا بتعديل العنوان والمدة فقط دون المساس بمفاتيح الإجابات أو المحاولات المسجلة.
+</p>
+<form onSubmit={handleSaveQuizEdit} className="space-y-3">
+<input type="text" required maxLength={140} value={editingQuiz.title || ''} onChange={(e) => setEditingQuiz((p) => ({ ...p, title: e.target.value }))} placeholder="عنوان الكويز" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<input type="number" min="1" max="180" required value={editingQuiz.durationMinutes || 15} onChange={(e) => setEditingQuiz((p) => ({ ...p, durationMinutes: e.target.value }))} placeholder="المدة بالدقائق" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white outline-none" />
+<div className="flex gap-2 pt-2">
+<button type="submit" disabled={isSavingContentEdit} className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer disabled:opacity-60">
+{isSavingContentEdit ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+</button>
+<button type="button" onClick={() => setEditingQuiz(null)} className="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs cursor-pointer">
+إلغاء
+</button>
+</div>
+</form>
+</div>
+</div>
+)}
 {previewHwSubmission && (
 <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 mra-modal-backdrop">
 <div className="w-full max-w-3xl bg-slate-900 border border-cyan-500/40 rounded-3xl overflow-hidden shadow-2xl text-white mra-modal-panel">
@@ -12580,14 +13236,52 @@ className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-
 <X className="w-5 h-5" />
 </button>
 </div>
-<div className="p-4 bg-black flex items-center justify-center max-h-[75vh] overflow-auto">
+<div className="p-4 bg-black flex items-center justify-center max-h-[52vh] overflow-auto">
 <CoverThumbnail
 src={previewHwSubmission.imageUrl}
 alt={previewHwSubmission.studentName}
-className="max-w-full max-h-[68vh] object-contain rounded-xl"
+className="max-w-full max-h-[48vh] object-contain rounded-xl"
 fallbackIcon={<div className="p-10 text-center text-xs text-slate-400">جاري تحميل الصورة...</div>}
 />
 </div>
+<form onSubmit={handleSaveHomeworkEvaluation} className="p-4 bg-slate-950 border-t border-slate-800 space-y-3">
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+<select
+value={hwEvalStatus}
+onChange={(e) => setHwEvalStatus(e.target.value)}
+className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-white outline-none"
+>
+<option value="approved">✓ مقبول</option>
+<option value="needs_revision">↻ يحتاج مراجعة / إعادة</option>
+<option value="pending">⏳ قيد المراجعة</option>
+</select>
+<input
+type="text"
+maxLength={40}
+placeholder="الدرجة (مثال: 10/10 أو ممتاز)"
+value={hwEvalGrade}
+onChange={(e) => setHwEvalGrade(e.target.value)}
+className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white outline-none"
+/>
+</div>
+<div className="flex flex-col sm:flex-row gap-2">
+<input
+type="text"
+maxLength={500}
+placeholder="ملاحظة أو تعليق المستر للطالب..."
+value={hwEvalNote}
+onChange={(e) => setHwEvalNote(e.target.value)}
+className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white outline-none"
+/>
+<button
+type="submit"
+disabled={isSavingHwEval}
+className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs cursor-pointer disabled:opacity-60"
+>
+{isSavingHwEval ? 'جارٍ الحفظ...' : 'حفظ التقييم'}
+</button>
+</div>
+</form>
 </div>
 </div>
 )}
@@ -12787,13 +13481,56 @@ const [voucherCodes, setVoucherCodes] = useSecurePersistentState('mra_voucher_co
 const [homeworkRooms, setHomeworkRooms] = useSecurePersistentState('mra_homework_rooms', INITIAL_HOMEWORK_ROOMS);
 const [homeworkSubmissions, setHomeworkSubmissions] = useSecurePersistentState('mra_homework_submissions', []);
 const [platformNotifications, setPlatformNotifications] = useSecurePersistentState('mra_platform_notifications', []);
+const [studentsSyncError, setStudentsSyncError] = useState('');
+const [isSyncingStudents, setIsSyncingStudents] = useState(false);
+const loadServerAttemptsRef = useRef(null);
 useEffect(() => {
 if (!supabaseClient) return undefined;
 let alive = true;
 let inFlight = false;
-const loadServerAttempts = async () => {
-if (inFlight || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+const upsertStudentProfileIntoState = (p, subsByEmailMap = null) => {
+if (!p || (!p.user_id && !p.email)) return;
+setStudents((prev) => {
+const base = Array.isArray(prev) ? prev : [];
+const em = String(p.email || '').trim().toLowerCase();
+const uid = p.user_id ? String(p.user_id) : '';
+const existingIdx = base.findIndex(
+(s) => (uid && String(s?.id || '') === uid) || (em && String(s?.email || '').trim().toLowerCase() === em)
+);
+const old = existingIdx >= 0 ? base[existingIdx] : {};
+const serverLogs = Array.isArray(p.lecture_logs) ? p.lecture_logs : (old.lectureLogs || []);
+const extraSubs = (subsByEmailMap && em && subsByEmailMap.get(em)) ? subsByEmailMap.get(em) : [];
+const mergedSubs = Array.from(
+new Set([...(Array.isArray(old.subscribedMonths) ? old.subscribedMonths : []), ...extraSubs])
+);
+const mergedRecord = {
+...old,
+id: p.user_id || old.id || Date.now(),
+fullName: p.full_name || old.fullName || '',
+email: p.email || old.email || '',
+studentPhone: p.student_phone || old.studentPhone || '',
+parentPhone: p.parent_phone || old.parentPhone || '',
+divisionId: p.division_id || old.divisionId || 'div-1',
+studentCode: p.student_code || old.studentCode || '',
+subscribedMonths: mergedSubs,
+boundDevice: p.bound_device ?? null,
+lecturesWatched: Math.max(Number(p.lectures_watched) || 0, serverLogs.length),
+totalQuizPoints: Number(p.total_quiz_points) ?? old.totalQuizPoints ?? 0,
+lectureLogs: serverLogs,
+updatedAt: p.updated_at || old.updatedAt || ''
+};
+if (existingIdx >= 0) {
+const next = base.slice();
+next[existingIdx] = mergedRecord;
+return next;
+}
+return [mergedRecord, ...base];
+});
+};
+const loadServerAttempts = async (force = false) => {
+if (inFlight || (!force && typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
 inFlight = true;
+if (alive) setIsSyncingStudents(true);
 try {
 const { data: sess } = await supabaseClient.auth.getSession();
 if (getVerifiedRole(sess?.session?.user) !== 'teacher') return;
@@ -12859,14 +13596,15 @@ messages: Array.isArray(tk.messages) ? tk.messages : []
 } catch (_) {}
 const { data: profData, error: profErr } = await supabaseClient
 .from('student_profiles')
-.select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs')
-.limit(500);
+.select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs, updated_at')
+.order('updated_at', { ascending: false })
+.limit(1000);
 let subsByEmail = new Map();
 try {
 const { data: subsRows } = await supabaseClient
 .from('student_month_subscriptions')
 .select('student_email, month_id')
-.limit(1500);
+.limit(2000);
 (Array.isArray(subsRows) ? subsRows : []).forEach((sr) => {
 const em = String(sr.student_email || '').toLowerCase();
 if (!em || !sr.month_id) return;
@@ -12875,22 +13613,31 @@ if (!list.includes(sr.month_id)) list.push(sr.month_id);
 subsByEmail.set(em, list);
 });
 } catch (_) {}
-if (!profErr && Array.isArray(profData) && alive) {
+if (profErr && alive) {
+setStudentsSyncError(sanitizeText(profErr.message || 'تعذر جلب جدول student_profiles', 140));
+} else if (!profErr && Array.isArray(profData) && alive) {
+setStudentsSyncError('');
 setStudents((prev) => {
-const byEmail = new Map((Array.isArray(prev) ? prev : []).map((s) => [String(s.email || '').toLowerCase(), s]));
+const byKey = new Map();
+(Array.isArray(prev) ? prev : []).forEach((s) => {
+if (!s) return;
+const k = String(s.email || '').trim().toLowerCase() || (s.id ? `uid:${s.id}` : '');
+if (k) byKey.set(k, s);
+});
 profData.forEach((p) => {
-const em = String(p.email || '').toLowerCase();
-if (!em) return;
-const old = byEmail.get(em) || {};
+const em = String(p.email || '').trim().toLowerCase();
+const k = em || (p.user_id ? `uid:${p.user_id}` : '');
+if (!k) return;
+const old = byKey.get(k) || (p.user_id ? byKey.get(`uid:${p.user_id}`) : null) || {};
 const serverLogs = Array.isArray(p.lecture_logs) ? p.lecture_logs : (old.lectureLogs || []);
 const mergedSubs = Array.from(
-new Set([...(Array.isArray(old.subscribedMonths) ? old.subscribedMonths : []), ...(subsByEmail.get(em) || [])])
+new Set([...(Array.isArray(old.subscribedMonths) ? old.subscribedMonths : []), ...(em ? (subsByEmail.get(em) || []) : [])])
 );
-byEmail.set(em, {
+byKey.set(k, {
 ...old,
 id: p.user_id || old.id || Date.now(),
 fullName: p.full_name || old.fullName || '',
-email: p.email,
+email: p.email || old.email || '',
 studentPhone: p.student_phone || old.studentPhone || '',
 parentPhone: p.parent_phone || old.parentPhone || '',
 divisionId: p.division_id || old.divisionId || 'div-1',
@@ -12899,24 +13646,136 @@ subscribedMonths: mergedSubs,
 boundDevice: p.bound_device ?? null,
 lecturesWatched: Math.max(Number(p.lectures_watched) || 0, serverLogs.length),
 totalQuizPoints: Number(p.total_quiz_points) ?? old.totalQuizPoints ?? 0,
-lectureLogs: serverLogs
+lectureLogs: serverLogs,
+updatedAt: p.updated_at || old.updatedAt || ''
 });
 });
-return Array.from(byEmail.values());
+return Array.from(byKey.values());
 });
 }
-} catch (_) {
+try {
+const { data: vRows, error: vErr } = await supabaseClient
+.from('month_vouchers')
+.select('code, division_id, month_id, target_name, status, used_by_email, used_by_name, used_by_code, used_at, created_at, revoked_at')
+.order('created_at', { ascending: false })
+.limit(1000);
+if (!vErr && Array.isArray(vRows) && alive) {
+setVoucherCodes((prev) => {
+const byCode = new Map((Array.isArray(prev) ? prev : []).filter((c) => c && c.code).map((c) => [String(c.code).toUpperCase(), c]));
+vRows.forEach((vr) => {
+const ck = String(vr.code || '').toUpperCase();
+if (!ck) return;
+const old = byCode.get(ck) || {};
+byCode.set(ck, {
+...old,
+id: old.id || `vc-${ck}`,
+code: vr.code,
+divisionId: vr.division_id || old.divisionId || 'div-1',
+monthId: vr.month_id || old.monthId || '',
+targetName: vr.target_name || old.targetName || '',
+status: vr.status || old.status || 'unused',
+usedByEmail: vr.used_by_email || old.usedByEmail || '',
+usedByName: vr.used_by_name || old.usedByName || '',
+usedByCode: vr.used_by_code || old.usedByCode || '',
+usedAt: vr.used_at ? new Date(vr.used_at).toLocaleString('ar-EG') : (old.usedAt || ''),
+usedAtIso: vr.used_at || old.usedAtIso || '',
+revokedAt: vr.revoked_at ? new Date(vr.revoked_at).toLocaleString('ar-EG') : (old.revokedAt || ''),
+createdAt: vr.created_at ? new Date(vr.created_at).toLocaleDateString('ar-EG') : (old.createdAt || '')
+});
+});
+return Array.from(byCode.values());
+});
+}
+} catch (vSyncErr) {
+console.warn('[MRA] month_vouchers sync warning:', vSyncErr?.message || vSyncErr);
+}
+} catch (err) {
+if (alive) setStudentsSyncError(sanitizeText(err?.message || 'خطأ في الاتصال بقاعدة البيانات', 140));
 } finally {
 inFlight = false;
+if (alive) setIsSyncingStudents(false);
 }
 };
-loadServerAttempts();
-const iv = setInterval(loadServerAttempts, 60000);
+loadServerAttemptsRef.current = loadServerAttempts;
+loadServerAttempts(true);
+const iv = setInterval(() => loadServerAttempts(false), 60000);
+const unsubAuth = MraAuthHub.subscribe((ev, session) => {
+if (!alive) return;
+if (session?.user && getVerifiedRole(session.user) === 'teacher' && (ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED' || ev === 'INITIAL_SESSION')) {
+loadServerAttempts(true);
+}
+});
+let rtChannel = null;
+if (isTeacherAuthenticated) {
+try {
+rtChannel = supabaseClient
+.channel('mra_teacher_student_profiles_rt')
+.on(
+'postgres_changes',
+{ event: '*', schema: 'public', table: 'student_profiles' },
+(payload) => {
+if (!alive || !payload) return;
+if (payload.eventType === 'DELETE' && payload.old?.user_id) {
+const delId = String(payload.old.user_id);
+setStudents((prev) => (Array.isArray(prev) ? prev.filter((s) => String(s?.id || '') !== delId) : prev));
+} else if (payload.new) {
+upsertStudentProfileIntoState(payload.new);
+}
+}
+)
+.on(
+'postgres_changes',
+{ event: '*', schema: 'public', table: 'month_vouchers' },
+(payload) => {
+if (!alive || !payload) return;
+if (payload.eventType === 'DELETE' && payload.old?.code) {
+const delCode = String(payload.old.code).toUpperCase();
+setVoucherCodes((prev) => (Array.isArray(prev) ? prev.filter((c) => String(c?.code || '').toUpperCase() !== delCode) : prev));
+} else if (payload.new && payload.new.code) {
+const vr = payload.new;
+const ck = String(vr.code).toUpperCase();
+setVoucherCodes((prev) => {
+const base = Array.isArray(prev) ? prev : [];
+const idx = base.findIndex((c) => String(c?.code || '').toUpperCase() === ck);
+const old = idx >= 0 ? base[idx] : {};
+const mapped = {
+...old,
+id: old.id || `vc-${ck}`,
+code: vr.code,
+divisionId: vr.division_id || old.divisionId || 'div-1',
+monthId: vr.month_id || old.monthId || '',
+targetName: vr.target_name || old.targetName || '',
+status: vr.status || 'unused',
+usedByEmail: vr.used_by_email || '',
+usedByName: vr.used_by_name || '',
+usedByCode: vr.used_by_code || '',
+usedAt: vr.used_at ? new Date(vr.used_at).toLocaleString('ar-EG') : '',
+usedAtIso: vr.used_at || '',
+revokedAt: vr.revoked_at ? new Date(vr.revoked_at).toLocaleString('ar-EG') : '',
+createdAt: vr.created_at ? new Date(vr.created_at).toLocaleDateString('ar-EG') : (old.createdAt || '')
+};
+if (idx >= 0) {
+const next = base.slice();
+next[idx] = mapped;
+return next;
+}
+return [mapped, ...base];
+});
+}
+}
+)
+.subscribe();
+} catch (_) {}
+}
 return () => {
 alive = false;
 clearInterval(iv);
+if (unsubAuth) unsubAuth();
+if (rtChannel) {
+try { supabaseClient.removeChannel(rtChannel); } catch (_) {}
+}
 };
-}, []);
+}, [isTeacherAuthenticated]);
 useEffect(() => {
 const pruneExpiredItems = () => {
 setComments((prev) => {
@@ -13241,6 +14100,11 @@ setIsRemoteRecovery(false);
 isRemoteRecovery={isRemoteRecovery}
 onTriggerFloodLock={triggerFloodLock}
 onTeacherAuthenticatedChange={(val) => setIsTeacherAuthenticated(val)}
+onRefreshStudents={() => {
+if (loadServerAttemptsRef.current) loadServerAttemptsRef.current(true);
+}}
+isSyncingStudents={isSyncingStudents}
+studentsSyncError={studentsSyncError}
 onBackToRoleSelect={() => {
 setIsTeacherAuthenticated(false);
 setIsRemoteRecovery(false);
