@@ -623,6 +623,22 @@ const legacy = s.match(/^IMR[\s\-_\u2013\u2014]*(\d{4})[\s\-_\u2013\u2014]*([A-Z
 if (legacy) return 'IMR-' + legacy[1] + '-' + legacy[2];
 return s.replace(/[\s\-_\u2013\u2014.]/g, '').slice(0, 32);
 }
+function mraGenerateNumericVoucherCode(length = 8) {
+const len = Math.min(Math.max(Number(length) || 8, 6), 12);
+const digits = [];
+const buf = new Uint8Array(len * 2);
+while (digits.length < len) {
+if (typeof window !== 'undefined' && window.crypto && typeof window.crypto.getRandomValues === 'function') {
+window.crypto.getRandomValues(buf);
+} else {
+for (let i = 0; i < buf.length; i += 1) buf[i] = Math.floor(Math.random() * 256);
+}
+for (let i = 0; i < buf.length && digits.length < len; i += 1) {
+if (buf[i] < 250) digits.push(String(buf[i] % 10));
+}
+}
+return digits.join('');
+}
 function getVerifiedRole(user) {
 if (!user) return '';
 const r = user.app_metadata && user.app_metadata.role;
@@ -8520,15 +8536,15 @@ return scoreB - scoreA;
 <form onSubmit={handleRedeemMonthCode} className="space-y-3">
 <input
 type="text"
-inputMode="text"
+inputMode="numeric"
 autoComplete="off"
 autoCorrect="off"
-autoCapitalize="characters"
+autoCapitalize="off"
 spellCheck={false}
 dir="ltr"
 required
 maxLength={32}
-placeholder="أدخل كود التفعيل"
+placeholder="أدخل كود التفعيل (8 أرقام)"
 value={voucherInput}
 onChange={(e) => setVoucherInput(e.target.value)}
 className="w-full text-center font-mono text-base uppercase px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white"
@@ -9909,6 +9925,7 @@ parentPhone: ''
 const [isUploadingLecture, setIsUploadingLecture] = useState(false);
 const [isGeneratingVouchers, setIsGeneratingVouchers] = useState(false);
 const [isSyncingLocalVouchers, setIsSyncingLocalVouchers] = useState(false);
+const [voucherGenFeedback, setVoucherGenFeedback] = useState({ type: '', text: '' });
 const handleSendTeacherAi = async (e) => {
 e.preventDefault();
 const q = sanitizeText(aiInput, 450).trim();
@@ -10325,8 +10342,11 @@ setIsUploadingLecture(false);
 const handleGenerateVoucher = async (e) => {
 e.preventDefault();
 if (isGeneratingVouchers) return;
+setVoucherGenFeedback({ type: '', text: '' });
 if (!activeMonth?.id || !selectedDivisionId) {
-showToast('⚠️ يرجى اختيار السنة الدراسية والشهر أولاً قبل توليد الأكواد.');
+const msg = '⚠️ يرجى اختيار السنة الدراسية والشهر أولاً قبل توليد الأكواد.';
+setVoucherGenFeedback({ type: 'error', text: msg });
+showToast(msg);
 return;
 }
 const targetDivId = String(activeMonth.divisionId || selectedDivisionId).trim();
@@ -10334,20 +10354,16 @@ const targetMonthId = String(activeMonth.id).trim();
 const targetLabel = sanitizeText(codeTargetName, 80).trim() || `${activeMonth.name} - ${currentDivision.title}`;
 const qty = Math.min(Math.max(Number(codeCount) || 1, 1), 50);
 const usedCodes = new Set((voucherCodes || []).map((c) => mraNormalizeVoucherCode(c && c.code)));
-const created = [];
+const makeLocalBatch = (countToMake) => {
+const batch = [];
 let guard = 0;
-while (created.length < qty && guard < 5000) {
+while (batch.length < countToMake && guard < 5000) {
 guard += 1;
-const rndArr = new Uint32Array(2);
-if (window.crypto?.getRandomValues) window.crypto.getRandomValues(rndArr);
-else {
-rndArr[0] = Math.floor(Math.random() * 4294967295);
-rndArr[1] = Math.floor(Math.random() * 4294967295);
-}
-const code = mraNormalizeVoucherCode(String(1 + (rndArr[0] % 9)) + String(rndArr[1] % 1000000000).padStart(9, '0'));
-if (!code || usedCodes.has(code)) continue;
+const code = mraGenerateNumericVoucherCode(8);
+if (!code || !/^\d{8}$/.test(code) || usedCodes.has(code)) continue;
 usedCodes.add(code);
-created.push({
+batch.push({
+id: `vc-${code}`,
 code,
 divisionId: targetDivId,
 monthId: targetMonthId,
@@ -10357,17 +10373,25 @@ usedByEmail: null,
 syncedToCloud: false
 });
 }
-if (created.length === 0) {
-showToast('⚠️ تعذر توليد أكواد جديدة، حاول مرة أخرى.');
+return batch;
+};
+if (!supabaseClient) {
+const localCreated = makeLocalBatch(qty);
+if (localCreated.length === 0) {
+setVoucherGenFeedback({ type: 'error', text: '⚠️ تعذر توليد أكواد جديدة، حاول مرة أخرى.' });
 return;
 }
-if (!supabaseClient) {
-setVoucherCodes((prev) => [...created, ...prev]);
+setVoucherCodes((prev) => [...localCreated, ...(Array.isArray(prev) ? prev : [])]);
 setCodeTargetName('');
-showToast(`تم توليد ${qty} كود (محلي فقط - مفيش اتصال بـ Supabase)`);
+setCodeStatusFilter('all');
+setCodeSearchQuery('');
+const okLocalMsg = `✅ تم توليد ${localCreated.length} كود رقمي (8 أرقام) بنجاح (وضع محلي).`;
+setVoucherGenFeedback({ type: 'success', text: okLocalMsg });
+showToast(okLocalMsg);
 return;
 }
 setIsGeneratingVouchers(true);
+setVoucherGenFeedback({ type: 'info', text: '⏳ جارٍ توليد الأكواد الرقمية وحفظها والتحقق منها على Supabase...' });
 try {
 let { data: vSess } = await supabaseClient.auth.getSession();
 if (!vSess?.session?.user || (vSess.session.expires_at && vSess.session.expires_at * 1000 - Date.now() < 60000)) {
@@ -10377,53 +10401,125 @@ if (refreshed?.data?.session) vSess = refreshed.data;
 } catch (_) {}
 }
 if (!vSess?.session?.user || getVerifiedRole(vSess.session.user) !== 'teacher') {
-showToast('⛔ جلسة المستر غير نشطة على السيرفر — سجل خروج وادخل بحساب المستر أولاً ثم ولّد الأكواد حتى تُحفظ فعلياً على Supabase.');
+const authMsg = '⛔ جلسة المستر غير نشطة على السيرفر — سجل خروج وادخل بحساب المستر أولاً ثم أعد توليد الكود.';
+setVoucherGenFeedback({ type: 'error', text: authMsg });
+showToast(authMsg);
 return;
 }
-showToast('جاري حفظ الأكواد على Supabase والتأكد منها...');
-const monthRes = await upsertMonthToCloud({
-id: String(activeMonth.id).trim(),
-division_id: String(activeMonth.divisionId || selectedDivisionId).trim(),
+const mapServerRowToState = (r) => {
+const codeStr = String(r.code || '').trim();
+return {
+id: `vc-${codeStr}`,
+code: codeStr,
+divisionId: String(r.division_id || targetDivId).trim(),
+monthId: String(r.month_id || targetMonthId).trim(),
+targetName: r.target_name || targetLabel,
+status: r.status || 'unused',
+usedByEmail: r.used_by_email || '',
+usedByName: r.used_by_name || '',
+usedByCode: r.used_by_code || '',
+usedAt: '',
+usedAtIso: '',
+revokedAt: '',
+createdAt: r.created_at ? new Date(r.created_at).toLocaleDateString('ar-EG') : new Date().toLocaleDateString('ar-EG'),
+syncedToCloud: true
+};
+};
+let verifiedCreated = [];
+let usedServerRpc = false;
+try {
+const rpcRes = await supabaseClient.rpc('teacher_generate_vouchers_rpc', {
+p_division_id: targetDivId,
+p_month_id: targetMonthId,
+p_target_name: targetLabel,
+p_count: qty,
+p_code_length: 8
+});
+if (!rpcRes.error && rpcRes.data && rpcRes.data.ok === true && Array.isArray(rpcRes.data.vouchers)) {
+usedServerRpc = true;
+verifiedCreated = rpcRes.data.vouchers
+.filter((r) => r && r.code)
+.map(mapServerRowToState);
+} else if (rpcRes.error && !/function .* does not exist|schema cache|42883|PGRST202/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+const errMsg = `⛔ تعذر توليد الأكواد على السيرفر: ${sanitizeText(rpcRes.error.message || '', 120)}`;
+setVoucherGenFeedback({ type: 'error', text: errMsg });
+showToast(errMsg);
+return;
+}
+} catch (_) {}
+if (!usedServerRpc) {
+await upsertMonthToCloud({
+id: targetMonthId,
+division_id: targetDivId,
 name: activeMonth.name || 'شهر',
 is_unlocked: Boolean(activeMonth.isUnlocked),
 unlock_hint: activeMonth.unlockHint || `مغلق — يتطلب كود تفعيل (${activeMonth.name || ''}) من المستر`,
 cover_image: activeMonth.coverImage || ''
-});
-const batchRes = await syncVouchersBatchToSupabaseCloud(created);
-const firstErr = !batchRes.ok ? batchRes : null;
-const { data: verifyRows, error: verifyErr } = await supabaseClient
-.from('month_vouchers')
-.select('code, division_id, month_id, status')
-.in('code', created.map((c) => c.code));
-if (verifyErr) {
-showToast(`⛔ تعذر التحقق من حفظ الأكواد على Supabase — لم تتم إضافتها للوحة لضمان عدم تسليم أكواد غير محفوظة. (${sanitizeText(verifyErr.message || '', 120)})`);
+}).catch(() => {});
+const created = makeLocalBatch(qty);
+if (created.length === 0) {
+const errMsg = '⚠️ تعذر توليد أكواد جديدة، حاول مرة أخرى.';
+setVoucherGenFeedback({ type: 'error', text: errMsg });
+showToast(errMsg);
 return;
 }
-const okCodeSet = new Set(
-(verifyRows || [])
+const rowsToInsert = created.map((v) => ({
+code: String(v.code),
+division_id: targetDivId,
+month_id: targetMonthId,
+target_name: targetLabel,
+status: 'unused',
+used_by_email: null,
+used_by_name: null,
+used_at: null
+}));
+const { data: insertedRows, error: insertErr } = await supabaseClient
+.from('month_vouchers')
+.insert(rowsToInsert)
+.select('code, division_id, month_id, target_name, status, created_at');
+if (insertErr) {
+console.warn('[MRA] month_vouchers insert error:', insertErr.code || insertErr.message);
+const errMsg = `⛔ تعذر حفظ الأكواد على Supabase (لم يتم عرض أكواد وهمية). السبب: ${sanitizeText(insertErr.message || insertErr.code || 'خطأ في الحفظ', 120)}`;
+setVoucherGenFeedback({ type: 'error', text: errMsg });
+showToast(errMsg);
+return;
+}
+verifiedCreated = (Array.isArray(insertedRows) ? insertedRows : [])
 .filter(
 (r) =>
+r &&
+r.code &&
 String(r.month_id || '').trim() === targetMonthId &&
 String(r.division_id || '').trim() === targetDivId &&
 String(r.status || 'unused') === 'unused'
 )
-.map((r) => mraNormalizeVoucherCode(r.code))
-);
-const verifiedCreated = created
-.filter((c) => okCodeSet.has(mraNormalizeVoucherCode(c.code)))
-.map((c) => ({ ...c, syncedToCloud: true }));
-if (verifiedCreated.length > 0) {
-setVoucherCodes((prev) => [...verifiedCreated, ...prev]);
-setCodeTargetName('');
+.map(mapServerRowToState);
 }
-if (verifiedCreated.length === created.length) {
-showToast(`✅ تم توليد ${verifiedCreated.length} كود وحفظهم والتحقق منهم على Supabase بنجاح (السنة والشهر متطابقان)`);
+if (verifiedCreated.length > 0) {
+const newCodeSet = new Set(verifiedCreated.map((v) => String(v.code)));
+setVoucherCodes((prev) => [
+...verifiedCreated,
+...(Array.isArray(prev) ? prev.filter((item) => !newCodeSet.has(String(item?.code || ''))) : [])
+]);
+setCodeTargetName('');
+setCodeStatusFilter('all');
+setCodeSearchQuery('');
+const okMsg =
+verifiedCreated.length === 1
+? `✅ تم توليد الكود الرقمي (${verifiedCreated[0].code}) وحفظه والتحقق منه على Supabase بنجاح!`
+: `✅ تم توليد ${verifiedCreated.length} كود رقمي (8 أرقام) وحفظهم والتحقق منهم على Supabase بنجاح!`;
+setVoucherGenFeedback({ type: 'success', text: okMsg });
+showToast(okMsg);
 } else {
-const reason = (firstErr && firstErr.error) || (!monthRes.ok && monthRes.error) || 'فشل الحفظ على السيرفر';
-showToast(`⛔ تم حفظ ${verifiedCreated.length} فقط من أصل ${created.length} كود على Supabase. لم تُعرض الأكواد غير المحفوظة. السبب: ${sanitizeText(reason, 120)}`);
+const errMsg = '⛔ لم يتم تأكيد حفظ أي كود على Supabase. تحقق من اتصال الإنترنت وصلاحيات حساب المستر ثم حاول مرة أخرى.';
+setVoucherGenFeedback({ type: 'error', text: errMsg });
+showToast(errMsg);
 }
 } catch (err) {
-showToast(`⚠️ حصل خطأ أثناء حفظ الأكواد على السيرفر: ${sanitizeText(err?.message || err, 120)}`);
+console.warn('[MRA] voucher generation exception:', err?.message || err);
+const errMsg = `⚠️ حدث خطأ أثناء توليد وحفظ الأكواد: ${sanitizeText(err?.message || 'خطأ في الاتصال', 120)}`;
+setVoucherGenFeedback({ type: 'error', text: errMsg });
+showToast(errMsg);
 } finally {
 setIsGeneratingVouchers(false);
 }
@@ -13017,6 +13113,26 @@ title="خيار احتياطي إداري: المزامنة تتم تلقائي�
 </button>
 )}
 </form>
+{voucherGenFeedback.text && (
+<div
+className={`p-3 rounded-2xl border text-xs font-extrabold flex items-center justify-between gap-2 ${
+voucherGenFeedback.type === 'success'
+? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+: voucherGenFeedback.type === 'error'
+? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+}`}
+>
+<span>{voucherGenFeedback.text}</span>
+<button
+type="button"
+onClick={() => setVoucherGenFeedback({ type: '', text: '' })}
+className="text-slate-400 hover:text-white shrink-0 cursor-pointer"
+>
+<X className="w-3.5 h-3.5" />
+</button>
+</div>
+)}
 <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
 <div className="relative flex-1">
 <Search className="w-4 h-4 text-cyan-400 absolute right-3.5 top-3 pointer-events-none" />
