@@ -8846,6 +8846,7 @@ onBackToRoleSelect,
 onRefreshStudents,
 isSyncingStudents = false,
 studentsSyncError = '',
+studentsSyncStats = null,
 previewAdmin = false
 }) {
 const [isTeacherLoggedIn, setIsTeacherLoggedIn] = useState(() => Boolean(previewAdmin));
@@ -12541,6 +12542,14 @@ className="px-3 py-2.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 bor
 )}
 </div>
 </div>
+{studentsSyncStats && studentsSyncStats.lastSyncAt && !studentsSyncError && (
+<div className="px-3.5 py-2 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2">
+<span>✓ آخر مزامنة ناجحة: {studentsSyncStats.lastSyncAt} ({studentsSyncStats.mode === 'incremental' ? 'تزايدية' : 'شاملة'} • Realtime + جدولة كل 5 ساعات)</span>
+<span className="font-mono text-cyan-300">
++{studentsSyncStats.added || 0} جديد • {studentsSyncStats.updated || 0} محدّث
+</span>
+</div>
+)}
 {studentsSyncError && (
 <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold">
 ⚠️ خطأ في جلب بيانات الطلاب من Supabase: {studentsSyncError}
@@ -13483,6 +13492,8 @@ const [homeworkSubmissions, setHomeworkSubmissions] = useSecurePersistentState('
 const [platformNotifications, setPlatformNotifications] = useSecurePersistentState('mra_platform_notifications', []);
 const [studentsSyncError, setStudentsSyncError] = useState('');
 const [isSyncingStudents, setIsSyncingStudents] = useState(false);
+const [studentsSyncStats, setStudentsSyncStats] = useState({ lastSyncAt: '', added: 0, updated: 0, mode: '' });
+const lastStudentSyncIsoRef = useRef(null);
 const loadServerAttemptsRef = useRef(null);
 useEffect(() => {
 if (!supabaseClient) return undefined;
@@ -13527,12 +13538,18 @@ return next;
 return [mergedRecord, ...base];
 });
 };
-const loadServerAttempts = async (force = false) => {
+const loadServerAttempts = async (force = false, fullReconcile = false) => {
 if (inFlight || (!force && typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
 inFlight = true;
 if (alive) setIsSyncingStudents(true);
 try {
-const { data: sess } = await supabaseClient.auth.getSession();
+let { data: sess } = await supabaseClient.auth.getSession();
+if (sess?.session?.expires_at && sess.session.expires_at * 1000 - Date.now() < 60000) {
+try {
+const refreshed = await supabaseClient.auth.refreshSession();
+if (refreshed?.data?.session) sess = refreshed.data;
+} catch (_) {}
+}
 if (getVerifiedRole(sess?.session?.user) !== 'teacher') return;
 let { data, error } = await supabaseClient
 .from('quiz_attempts')
@@ -13594,12 +13611,84 @@ messages: Array.isArray(tk.messages) ? tk.messages : []
 );
 }
 } catch (_) {}
-const { data: profData, error: profErr } = await supabaseClient
+if (fullReconcile) {
+try {
+await supabaseClient.rpc('sync_auth_students_to_profiles_rpc');
+} catch (_) {}
+}
+let profData = null;
+let profErr = null;
+let syncModeUsed = 'full';
+let nextServerTimeIso = new Date().toISOString();
+const useIncremental = !fullReconcile && Boolean(lastStudentSyncIsoRef.current);
+// Tier 1: Smart teacher_fetch_students_sync_rpc (paginated initial + incremental)
+try {
+const { data: syncRpcRes, error: syncRpcErr } = await supabaseClient.rpc('teacher_fetch_students_sync_rpc', {
+p_since: useIncremental ? lastStudentSyncIsoRef.current : null,
+p_limit: 1000,
+p_offset: 0
+});
+if (!syncRpcErr && syncRpcRes && syncRpcRes.ok === true && Array.isArray(syncRpcRes.rows)) {
+profData = syncRpcRes.rows;
+syncModeUsed = syncRpcRes.incremental ? 'incremental' : 'full';
+if (syncRpcRes.server_time) nextServerTimeIso = syncRpcRes.server_time;
+// Fetch extra pages if > 1000 students on full sync
+if (!useIncremental && Number(syncRpcRes.total_count) > 1000) {
+const maxPages = Math.min(10, Math.ceil(Number(syncRpcRes.total_count) / 1000));
+for (let pg = 1; pg < maxPages; pg += 1) {
+const { data: pgRes } = await supabaseClient.rpc('teacher_fetch_students_sync_rpc', {
+p_since: null,
+p_limit: 1000,
+p_offset: pg * 1000
+});
+if (pgRes?.ok && Array.isArray(pgRes.rows) && pgRes.rows.length > 0) {
+profData = profData.concat(pgRes.rows);
+} else {
+break;
+}
+}
+}
+}
+} catch (_) {}
+// Tier 2: Direct student_profiles query with 2 automatic retries + minimal-column fallback
+if (!Array.isArray(profData)) {
+for (let attempt = 0; attempt < 3; attempt += 1) {
+try {
+let q = supabaseClient
 .from('student_profiles')
 .select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code, bound_device, lectures_watched, total_quiz_points, lecture_logs, updated_at')
 .order('updated_at', { ascending: false })
 .limit(1000);
+if (useIncremental && lastStudentSyncIsoRef.current) {
+q = q.gte('updated_at', lastStudentSyncIsoRef.current);
+syncModeUsed = 'incremental';
+}
+const res = await q;
+if (!res.error && Array.isArray(res.data)) {
+profData = res.data;
+profErr = null;
+break;
+}
+profErr = res.error;
+if (attempt === 1 && profErr && /column|schema/i.test(String(profErr.message || ''))) {
+const minRes = await supabaseClient
+.from('student_profiles')
+.select('user_id, full_name, email, student_phone, parent_phone, division_id, student_code')
+.limit(1000);
+if (!minRes.error && Array.isArray(minRes.data)) {
+profData = minRes.data;
+profErr = null;
+break;
+}
+}
+} catch (netErr) {
+profErr = netErr;
+}
+if (attempt < 2) await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+}
+}
 let subsByEmail = new Map();
+if (!useIncremental) {
 try {
 const { data: subsRows } = await supabaseClient
 .from('student_month_subscriptions')
@@ -13613,27 +13702,43 @@ if (!list.includes(sr.month_id)) list.push(sr.month_id);
 subsByEmail.set(em, list);
 });
 } catch (_) {}
-if (profErr && alive) {
+}
+if (profErr && !Array.isArray(profData) && alive) {
 setStudentsSyncError(sanitizeText(profErr.message || 'تعذر جلب جدول student_profiles', 140));
-} else if (!profErr && Array.isArray(profData) && alive) {
+} else if (Array.isArray(profData) && alive) {
 setStudentsSyncError('');
+lastStudentSyncIsoRef.current = nextServerTimeIso;
+let addedCount = 0;
+let updatedCount = 0;
 setStudents((prev) => {
-const byKey = new Map();
+const byUid = new Map();
+const emailToKey = new Map();
 (Array.isArray(prev) ? prev : []).forEach((s) => {
 if (!s) return;
-const k = String(s.email || '').trim().toLowerCase() || (s.id ? `uid:${s.id}` : '');
-if (k) byKey.set(k, s);
+const uidKey = s.id ? `uid:${String(s.id)}` : '';
+const emKey = String(s.email || '').trim().toLowerCase();
+const primary = uidKey || (emKey ? `em:${emKey}` : '');
+if (!primary) return;
+byUid.set(primary, s);
+if (emKey) emailToKey.set(emKey, primary);
 });
 profData.forEach((p) => {
 const em = String(p.email || '').trim().toLowerCase();
-const k = em || (p.user_id ? `uid:${p.user_id}` : '');
-if (!k) return;
-const old = byKey.get(k) || (p.user_id ? byKey.get(`uid:${p.user_id}`) : null) || {};
+const uidKey = p.user_id ? `uid:${String(p.user_id)}` : '';
+const existingKey = (uidKey && byUid.has(uidKey)) ? uidKey : (em && emailToKey.has(em) ? emailToKey.get(em) : (uidKey || (em ? `em:${em}` : '')));
+if (!existingKey) return;
+const existed = byUid.has(existingKey);
+const old = existed ? byUid.get(existingKey) : {};
 const serverLogs = Array.isArray(p.lecture_logs) ? p.lecture_logs : (old.lectureLogs || []);
+const rpcSubs = Array.isArray(p.subscribed_months) ? p.subscribed_months : [];
 const mergedSubs = Array.from(
-new Set([...(Array.isArray(old.subscribedMonths) ? old.subscribedMonths : []), ...(em ? (subsByEmail.get(em) || []) : [])])
+new Set([
+...(Array.isArray(old.subscribedMonths) ? old.subscribedMonths : []),
+...rpcSubs,
+...(em ? (subsByEmail.get(em) || []) : [])
+])
 );
-byKey.set(k, {
+const nextRec = {
 ...old,
 id: p.user_id || old.id || Date.now(),
 fullName: p.full_name || old.fullName || '',
@@ -13643,14 +13748,39 @@ parentPhone: p.parent_phone || old.parentPhone || '',
 divisionId: p.division_id || old.divisionId || 'div-1',
 studentCode: p.student_code || old.studentCode || '',
 subscribedMonths: mergedSubs,
-boundDevice: p.bound_device ?? null,
+boundDevice: p.bound_device ?? old.boundDevice ?? null,
 lecturesWatched: Math.max(Number(p.lectures_watched) || 0, serverLogs.length),
 totalQuizPoints: Number(p.total_quiz_points) ?? old.totalQuizPoints ?? 0,
 lectureLogs: serverLogs,
 updatedAt: p.updated_at || old.updatedAt || ''
+};
+if (!existed) {
+addedCount += 1;
+} else if (
+old.fullName !== nextRec.fullName ||
+old.email !== nextRec.email ||
+old.divisionId !== nextRec.divisionId ||
+old.studentPhone !== nextRec.studentPhone ||
+old.updatedAt !== nextRec.updatedAt
+) {
+updatedCount += 1;
+}
+if (uidKey && existingKey !== uidKey) {
+byUid.delete(existingKey);
+byUid.set(uidKey, nextRec);
+if (em) emailToKey.set(em, uidKey);
+} else {
+byUid.set(existingKey, nextRec);
+if (em) emailToKey.set(em, existingKey);
+}
 });
+return Array.from(byUid.values());
 });
-return Array.from(byKey.values());
+setStudentsSyncStats({
+lastSyncAt: new Date().toLocaleTimeString('ar-EG'),
+added: addedCount,
+updated: updatedCount,
+mode: syncModeUsed
 });
 }
 try {
@@ -13697,8 +13827,9 @@ if (alive) setIsSyncingStudents(false);
 }
 };
 loadServerAttemptsRef.current = loadServerAttempts;
-loadServerAttempts(true);
-const iv = setInterval(() => loadServerAttempts(false), 60000);
+loadServerAttempts(true, false);
+const iv = setInterval(() => loadServerAttempts(false, false), 60000);
+const iv5h = setInterval(() => loadServerAttempts(true, true), 5 * 60 * 60 * 1000);
 const unsubAuth = MraAuthHub.subscribe((ev, session) => {
 if (!alive) return;
 if (session?.user && getVerifiedRole(session.user) === 'teacher' && (ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED' || ev === 'INITIAL_SESSION')) {
@@ -13770,6 +13901,7 @@ return [mapped, ...base];
 return () => {
 alive = false;
 clearInterval(iv);
+clearInterval(iv5h);
 if (unsubAuth) unsubAuth();
 if (rtChannel) {
 try { supabaseClient.removeChannel(rtChannel); } catch (_) {}
@@ -14101,10 +14233,11 @@ isRemoteRecovery={isRemoteRecovery}
 onTriggerFloodLock={triggerFloodLock}
 onTeacherAuthenticatedChange={(val) => setIsTeacherAuthenticated(val)}
 onRefreshStudents={() => {
-if (loadServerAttemptsRef.current) loadServerAttemptsRef.current(true);
+if (loadServerAttemptsRef.current) loadServerAttemptsRef.current(true, true);
 }}
 isSyncingStudents={isSyncingStudents}
 studentsSyncError={studentsSyncError}
+studentsSyncStats={studentsSyncStats}
 onBackToRoleSelect={() => {
 setIsTeacherAuthenticated(false);
 setIsRemoteRecovery(false);
@@ -14202,3 +14335,4 @@ clearInterval(retryTimer);
     })();
   </script></body>
 </html>
+
