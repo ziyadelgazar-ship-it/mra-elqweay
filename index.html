@@ -9495,30 +9495,92 @@ let attemptsErrorMsg = '';
 if (supabaseClient) {
 try {
 let { data: tSess } = await supabaseClient.auth.getSession();
-if (tSess?.session?.expires_at && tSess.session.expires_at * 1000 - Date.now() < 60000) {
+if (!tSess?.session?.user || (tSess.session.expires_at && tSess.session.expires_at * 1000 - Date.now() < 60000)) {
 await supabaseClient.auth.refreshSession().catch(() => {});
 }
 } catch (_) {}
 const validUuid = typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id);
 const cleanEm = String(st.email || '').trim().toLowerCase();
+const mapAttemptRow = (r) => {
+const rawTs = r.submitted_at || r.created_at || '';
+return {
+id: r.id,
+quizId: r.quiz_id,
+divisionId: r.division_id,
+studentEmail: r.student_email,
+studentName: r.student_name,
+score: Number(r.score) || 0,
+maxScore: Math.max(1, Number(r.max_score) || 30),
+timeTaken: r.time_taken || '',
+cheatingAttempts: Number(r.cheating_attempts) || 0,
+failedByCheating: Number(r.cheating_attempts) >= 3,
+submittedAt: rawTs ? new Date(rawTs).toLocaleString('ar-EG') : ''
+};
+};
+let usedDetailsRpc = false;
+try {
+const { data: rpcDet, error: rpcDetErr } = await supabaseClient.rpc('teacher_get_student_details_rpc', {
+p_student_user_id: validUuid ? st.id : null,
+p_student_email: cleanEm || null
+});
+if (!rpcDetErr && rpcDet && rpcDet.ok === true) {
+usedDetailsRpc = true;
+fetchedFromServer = true;
+const rawAtts = Array.isArray(rpcDet.attempts) ? rpcDet.attempts : [];
+attempts = rawAtts.map(mapAttemptRow);
+if (Array.isArray(rpcDet.lecture_logs)) {
+lectureLogs = rpcDet.lecture_logs;
+}
+if (setAdminResults && attempts.length > 0) {
+setAdminResults((prev) => {
+const base = Array.isArray(prev) ? prev : [];
+const byId = new Map(base.map((item) => [String(item.id), item]));
+attempts.forEach((a) => {
+const old = byId.get(String(a.id)) || {};
+byId.set(String(a.id), { ...old, ...a });
+});
+return Array.from(byId.values());
+});
+}
+if (setStudents && rpcDet.profile) {
+setStudents((prev) =>
+(Array.isArray(prev) ? prev : []).map((s) =>
+String(s.id || s.email || '') === stKey
+? {
+...s,
+lectureLogs,
+lecturesWatched: Math.max(Number(rpcDet.profile.lectures_watched) || 0, lectureLogs.length),
+totalQuizPoints: Number(rpcDet.profile.total_quiz_points) ?? s.totalQuizPoints ?? 0
+}
+: s
+)
+);
+}
+}
+} catch (_) {}
+if (!usedDetailsRpc) {
 const quizCols = 'id, quiz_id, division_id, student_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, submitted_at';
+const runSafeAttemptsQuery = async (mode) => {
+const buildPrimary = () => {
+let q = supabaseClient.from('quiz_attempts').select(quizCols);
+q = mode === 'id' ? q.eq('student_id', st.id) : q.ilike('student_email', cleanEm);
+return q.order('submitted_at', { ascending: false }).limit(100);
+};
+let res = await buildPrimary();
+if (res.error && /jwt|token|401|pgrst301/i.test(String(res.error.code || '') + ' ' + String(res.error.message || ''))) {
+await supabaseClient.auth.refreshSession().catch(() => {});
+res = await buildPrimary();
+}
+if (res.error && /column|42703|does not exist|schema cache/i.test(String(res.error.code || '') + ' ' + String(res.error.message || ''))) {
+let fq = supabaseClient.from('quiz_attempts').select('*');
+fq = mode === 'id' ? fq.eq('student_id', st.id) : fq.ilike('student_email', cleanEm);
+res = await fq.limit(100);
+}
+return res;
+};
 const [attByIdRes, attByEmailRes, profRes] = await Promise.all([
-validUuid
-? supabaseClient
-.from('quiz_attempts')
-.select(quizCols)
-.eq('student_id', st.id)
-.order('submitted_at', { ascending: false })
-.limit(100)
-: Promise.resolve({ data: null, error: null, skipped: true }),
-cleanEm
-? supabaseClient
-.from('quiz_attempts')
-.select(quizCols)
-.ilike('student_email', cleanEm)
-.order('submitted_at', { ascending: false })
-.limit(100)
-: Promise.resolve({ data: null, error: null, skipped: true }),
+validUuid ? runSafeAttemptsQuery('id') : Promise.resolve({ data: null, error: null, skipped: true }),
+cleanEm ? runSafeAttemptsQuery('email') : Promise.resolve({ data: null, error: null, skipped: true }),
 validUuid
 ? supabaseClient
 .from('student_profiles')
@@ -9546,23 +9608,11 @@ if (r && r.id != null) mergedRawMap.set(String(r.id), r);
 if (idOk) addRows(attByIdRes.data);
 if (emOk) addRows(attByEmailRes.data);
 const mergedRaw = Array.from(mergedRawMap.values()).sort((a, b) => {
-const ta = a?.submitted_at ? Date.parse(a.submitted_at) || 0 : 0;
-const tb = b?.submitted_at ? Date.parse(b.submitted_at) || 0 : 0;
+const ta = (a?.submitted_at || a?.created_at) ? Date.parse(a.submitted_at || a.created_at) || 0 : 0;
+const tb = (b?.submitted_at || b?.created_at) ? Date.parse(b.submitted_at || b.created_at) || 0 : 0;
 return tb - ta;
 });
-attempts = mergedRaw.map((r) => ({
-id: r.id,
-quizId: r.quiz_id,
-divisionId: r.division_id,
-studentEmail: r.student_email,
-studentName: r.student_name,
-score: Number(r.score) || 0,
-maxScore: Math.max(1, Number(r.max_score) || 30),
-timeTaken: r.time_taken || '',
-cheatingAttempts: Number(r.cheating_attempts) || 0,
-failedByCheating: Number(r.cheating_attempts) >= 3,
-submittedAt: r.submitted_at ? new Date(r.submitted_at).toLocaleString('ar-EG') : ''
-}));
+attempts = mergedRaw.map(mapAttemptRow);
 if (setAdminResults && attempts.length > 0) {
 setAdminResults((prev) => {
 const base = Array.isArray(prev) ? prev : [];
@@ -9576,8 +9626,9 @@ return Array.from(byId.values());
 }
 } else if (!attByIdRes?.skipped || !attByEmailRes?.skipped) {
 const errObj = attByIdRes?.error || attByEmailRes?.error;
-console.warn('[MRA] fetchStudentDetailLazy quiz_attempts error:', errObj?.code || errObj?.message || 'unknown');
-attemptsErrorMsg = 'تعذر تحديث محاولات الطالب من السيرفر حالياً — يتم عرض البيانات المحفوظة مؤقتاً.';
+const errCode = sanitizeText(errObj?.code || errObj?.message || 'network', 80);
+console.warn('[MRA] fetchStudentDetailLazy quiz_attempts error:', errCode);
+attemptsErrorMsg = `تعذر تحديث محاولات الطالب من السيرفر حالياً (${errCode}) — يتم عرض البيانات المحفوظة مؤقتاً.`;
 }
 if (!profRes?.skipped && !profRes?.error && profRes?.data) {
 fetchedFromServer = true;
@@ -9597,6 +9648,7 @@ totalQuizPoints: Number(profRes.data.total_quiz_points) ?? s.totalQuizPoints ?? 
 : s
 )
 );
+}
 }
 }
 }
