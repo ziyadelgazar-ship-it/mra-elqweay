@@ -344,7 +344,7 @@ const clean = String(rawUrl || '').trim();
 if (!clean) return { embedUrl: '', isIframe: false };
 try {
 const ytMatch = clean.match(
-/(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+/(?:(?:www\.|m\.)?youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
 );
 if (ytMatch && ytMatch[1]) {
 return { embedUrl: '', isIframe: false, youtubeId: ytMatch[1] };
@@ -4253,10 +4253,20 @@ min={0}
 max={duration || 100}
 step={0.5}
 value={currentTime}
+onPointerDown={handleScrubStart}
+onPointerUp={handleScrubEnd}
+onPointerCancel={handleScrubEnd}
+onTouchStart={handleScrubStart}
+onTouchEnd={handleScrubEnd}
 onChange={onSeek}
 aria-label="Seek lecture"
 className="w-full h-1.5 accent-rose-600 cursor-pointer"
 />
+{playerError && (
+<div dir="rtl" className="px-3 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-bold text-center">
+{playerError}
+</div>
+)}
 <div className="flex items-center justify-between gap-2">
 <div className="flex items-center gap-2">
 <button
@@ -4338,14 +4348,19 @@ className="px-2.5 py-1 rounded-lg hover:bg-white/10 font-bold text-[11px] text-w
 );
 }
 
-function YouTubeSecuredPlayer({ videoId, title, onProgress }) {
+const YouTubeSecuredPlayer = React.memo(function YouTubeSecuredPlayer({ videoId, title, initialTimeSec = 0, onProgress }) {
 const wrapRef = useRef(null);
 const frameRef = useRef(null);
 const hideTimerRef = useRef(null);
+const listeningAckRef = useRef(false);
+const seekGuardUntilRef = useRef(0);
+const isScrubbingRef = useRef(false);
+const hasAppliedInitialResumeRef = useRef(false);
 const [ready, setReady] = useState(false);
 const [playing, setPlaying] = useState(false);
 const [ended, setEnded] = useState(false);
 const [muted, setMuted] = useState(false);
+const [playerError, setPlayerError] = useState('');
 const [currentTime, setCurrentTime] = useState(0);
 const [duration, setDuration] = useState(0);
 const [rate, setRate] = useState(1);
@@ -4427,7 +4442,26 @@ return h > 0 ? `${String(h).padStart(2, '0')}:${m}:${ss}` : `${m}:${ss}`;
 const currentTimeRef = useRef(0);
 const durationRef = useRef(0);
 const onProgressRef = useRef(onProgress);
+const initialTimeRef = useRef(Math.max(0, Math.floor(Number(initialTimeSec) || 0)));
 useEffect(() => { onProgressRef.current = onProgress; }, [onProgress]);
+useEffect(() => {
+listeningAckRef.current = false;
+hasAppliedInitialResumeRef.current = false;
+seekGuardUntilRef.current = 0;
+currentTimeRef.current = 0;
+durationRef.current = 0;
+initialTimeRef.current = Math.max(0, Math.floor(Number(initialTimeSec) || 0));
+setPlayerError('');
+setCurrentTime(0);
+setDuration(0);
+setPlaying(false);
+setEnded(false);
+}, [videoId]);
+useEffect(() => () => {
+if (typeof onProgressRef.current === 'function' && durationRef.current > 0 && currentTimeRef.current > 1) {
+try { onProgressRef.current(currentTimeRef.current, durationRef.current, true); } catch (_) {}
+}
+}, []);
 const cmd = (func, args = []) => {
 try {
 frameRef.current?.contentWindow?.postMessage(
@@ -4445,23 +4479,49 @@ if (e.source !== frameRef.current?.contentWindow) return;
 let d = e.data;
 try { if (typeof d === 'string') d = JSON.parse(d); } catch (_) { return; }
 if (!d || typeof d !== 'object') return;
+listeningAckRef.current = true;
 setReady(true);
+if (d.event === 'onError') {
+setPlayerError('تعذر تشغيل هذا الفيديو حالياً. تحقق من اتصال الإنترنت أو تواصل مع المستر.');
+setPlaying(false);
+return;
+}
 const info = d.info;
 if (d.event === 'infoDelivery' && info) {
-if (Number.isFinite(info.currentTime)) {
-currentTimeRef.current = info.currentTime;
-setCurrentTime(info.currentTime);
-}
 if (Number.isFinite(info.duration) && info.duration > 0) {
 durationRef.current = info.duration;
 setDuration(info.duration);
+if (
+!hasAppliedInitialResumeRef.current &&
+initialTimeRef.current > 5 &&
+initialTimeRef.current < info.duration - 10
+) {
+hasAppliedInitialResumeRef.current = true;
+const resumeSec = initialTimeRef.current;
+currentTimeRef.current = resumeSec;
+setCurrentTime(resumeSec);
+seekGuardUntilRef.current = Date.now() + 1000;
+cmd('seekTo', [resumeSec, true]);
+}
+}
+if (Number.isFinite(info.currentTime)) {
+const nowTs = Date.now();
+if (!isScrubbingRef.current && nowTs >= seekGuardUntilRef.current) {
+currentTimeRef.current = info.currentTime;
+setCurrentTime(info.currentTime);
+}
 }
 const curT = currentTimeRef.current;
 const durT = durationRef.current;
-if (typeof onProgressRef.current === 'function' && durT > 0 && curT > 0) onProgressRef.current(curT, durT);
+if (typeof onProgressRef.current === 'function' && durT > 0 && curT > 0) onProgressRef.current(curT, durT, false);
 if (typeof info.playerState === 'number') {
 setPlaying(info.playerState === 1 || info.playerState === 3);
 setEnded(info.playerState === 0);
+if (info.playerState === 2 || info.playerState === 0) {
+if (typeof onProgressRef.current === 'function' && durT > 0 && curT > 1) {
+onProgressRef.current(curT, durT, true);
+}
+}
 }
 }
 };
@@ -4471,38 +4531,105 @@ return () => window.removeEventListener('message', onMsg);
 
 useEffect(() => {
 if (isFileProtocol) return undefined;
-const id = setInterval(() => {
+const sendHandshake = () => {
+if (listeningAckRef.current) return;
 try {
 frameRef.current?.contentWindow?.postMessage(
 JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
 'https://www.youtube-nocookie.com'
 );
 } catch (_) {}
-}, 700);
+};
+sendHandshake();
+const id = setInterval(() => {
+if (listeningAckRef.current) {
+clearInterval(id);
+return;
+}
+sendHandshake();
+}, 600);
 return () => clearInterval(id);
 }, [isFileProtocol, videoId]);
 
 const togglePlay = () => {
 revealControls();
-if (ended) { cmd('seekTo', [0, true]); cmd('playVideo'); setEnded(false); setPlaying(true); return; }
-if (playing) { cmd('pauseVideo'); setPlaying(false); } else { cmd('playVideo'); setPlaying(true); }
+setPlayerError('');
+if (ended) {
+currentTimeRef.current = 0;
+setCurrentTime(0);
+seekGuardUntilRef.current = Date.now() + 900;
+cmd('seekTo', [0, true]);
+cmd('playVideo');
+setEnded(false);
+setPlaying(true);
+return;
+}
+if (playing) {
+cmd('pauseVideo');
+setPlaying(false);
+if (typeof onProgressRef.current === 'function' && durationRef.current > 0 && currentTimeRef.current > 1) {
+onProgressRef.current(currentTimeRef.current, durationRef.current, true);
+}
+} else {
+cmd('playVideo');
+setPlaying(true);
+}
 };
 
 const seekBy = (delta) => {
 revealControls();
-const targetSec = Math.max(0, Math.min(duration || currentTime + Math.abs(delta), currentTime + delta));
-cmd('seekTo', [targetSec, true]);
+const baseCur = Number.isFinite(currentTimeRef.current) ? currentTimeRef.current : currentTime;
+const maxDur = Number.isFinite(durationRef.current) && durationRef.current > 0 ? durationRef.current : Math.max(duration || 0, baseCur + Math.abs(delta));
+const targetSec = Math.max(0, Math.min(maxDur, baseCur + delta));
+currentTimeRef.current = targetSec;
+seekGuardUntilRef.current = Date.now() + 950;
+setEnded(false);
 setCurrentTime(targetSec);
+cmd('seekTo', [targetSec, true]);
 };
 
 const onSeek = (e) => {
 revealControls();
 const val = Number(e.target.value);
 if (Number.isFinite(val)) {
-cmd('seekTo', [val, true]);
-setCurrentTime(val);
+const clamped = Math.max(0, durationRef.current > 0 ? Math.min(durationRef.current, val) : val);
+currentTimeRef.current = clamped;
+seekGuardUntilRef.current = Date.now() + 950;
+setEnded(false);
+setCurrentTime(clamped);
+if (!isScrubbingRef.current) {
+cmd('seekTo', [clamped, true]);
+}
 }
 };
+const handleScrubEnd = useCallback(() => {
+if (!isScrubbingRef.current) return;
+isScrubbingRef.current = false;
+try {
+window.removeEventListener('pointerup', handleScrubEnd);
+window.removeEventListener('pointercancel', handleScrubEnd);
+window.removeEventListener('touchend', handleScrubEnd);
+} catch (_) {}
+const targetSec = Math.max(0, currentTimeRef.current);
+seekGuardUntilRef.current = Date.now() + 950;
+cmd('seekTo', [targetSec, true]);
+}, []);
+const handleScrubStart = () => {
+isScrubbingRef.current = true;
+revealControls();
+try {
+window.addEventListener('pointerup', handleScrubEnd, { once: true });
+window.addEventListener('pointercancel', handleScrubEnd, { once: true });
+window.addEventListener('touchend', handleScrubEnd, { once: true });
+} catch (_) {}
+};
+useEffect(() => () => {
+try {
+window.removeEventListener('pointerup', handleScrubEnd);
+window.removeEventListener('pointercancel', handleScrubEnd);
+window.removeEventListener('touchend', handleScrubEnd);
+} catch (_) {}
+}, [handleScrubEnd]);
 const zoomIn = () => { revealControls(); setZoom((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100)); };
 const zoomOut = () => { revealControls(); setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100)); };
 
@@ -4569,9 +4696,16 @@ return (
 );
 }
 
-const src =
+const safeOriginParam =
+typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.origin || '')
+? `&origin=${encodeURIComponent(window.location.origin)}`
+: '';
+const src = useMemo(
+() =>
 `https://www.youtube-nocookie.com/embed/${videoId}?enablejsapi=1&controls=0&disablekb=1&fs=0&rel=0` +
-`&modestbranding=1&iv_load_policy=3&playsinline=1&autoplay=0&cc_load_policy=0`;
+`&modestbranding=1&iv_load_policy=3&playsinline=1&autoplay=0&cc_load_policy=0${safeOriginParam}`,
+[videoId, safeOriginParam]
+);
 
 const currentQualityLabel = qualities.find((q) => q.id === quality)?.label || '720p HD';
 
@@ -4721,10 +4855,20 @@ min={0}
 max={duration || 100}
 step={0.5}
 value={currentTime}
+onPointerDown={handleScrubStart}
+onPointerUp={handleScrubEnd}
+onPointerCancel={handleScrubEnd}
+onTouchStart={handleScrubStart}
+onTouchEnd={handleScrubEnd}
 onChange={onSeek}
 aria-label="Seek lecture"
 className="w-full h-1.5 accent-rose-600 cursor-pointer"
 />
+{playerError && (
+<div dir="rtl" className="px-3 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-bold text-center">
+{playerError}
+</div>
+)}
 <div className="flex items-center justify-between gap-2">
 <div className="flex items-center gap-2">
 <button
@@ -4804,7 +4948,7 @@ className="px-2.5 py-1 rounded-lg hover:bg-white/10 font-bold text-[11px] text-w
 </div>
 </div>
 );
-}
+});
 
 async function submitSupportTicketToCloud({ portalRole = 'student', studentName = '', studentCode = '', divisionTitle = 'أولى ثانوي', message = '' }) {
 if (!supabaseClient || !message) return { ok: false, error: 'no-client' };
@@ -5551,14 +5695,19 @@ const [resolvedMediaUrl, setResolvedMediaUrl] = useState('');
 const [isResolvingMedia, setIsResolvingMedia] = useState(false);
 const [mediaRefreshNonce, setMediaRefreshNonce] = useState(0);
 const lastWatchSyncRef = useRef({ key: '', ts: 0, pct: 0 });
-const handleLectureVideoProgress = (lec, watchedSec, totalSec) => {
+const handleLectureVideoProgress = (lec, watchedSec, totalSec, forceFlush = false) => {
 if (!lec || !student?.email || !Number.isFinite(totalSec) || totalSec <= 0) return;
-const pct = Math.min(100, Math.max(1, Math.round((watchedSec / totalSec) * 100)));
+const safeWatched = Math.max(0, Math.min(totalSec, Number(watchedSec) || 0));
+const pct = Math.min(100, Math.max(1, Math.round((safeWatched / totalSec) * 100)));
 const now = Date.now();
 const prevSync = lastWatchSyncRef.current;
-if (prevSync.key === String(lec.id) && pct <= prevSync.pct && now - prevSync.ts < 8000) return;
-if (prevSync.key === String(lec.id) && pct - prevSync.pct < 3 && now - prevSync.ts < 6000) return;
-lastWatchSyncRef.current = { key: String(lec.id), ts: now, pct };
+if (!forceFlush) {
+if (prevSync.key === String(lec.id) && pct <= prevSync.pct && now - prevSync.ts < 10000) return;
+if (prevSync.key === String(lec.id) && pct - prevSync.pct < 5 && now - prevSync.ts < 8000) return;
+} else if (prevSync.key === String(lec.id) && now - prevSync.ts < 1500 && Math.abs((prevSync.sec || 0) - Math.floor(safeWatched)) < 2) {
+return;
+}
+lastWatchSyncRef.current = { key: String(lec.id), ts: now, pct, sec: Math.floor(safeWatched) };
 const mergeLogs = (existingLogs = []) => {
 const idx = existingLogs.findIndex((l) => String(l.lectureId || '') === String(lec.id) || l.title === lec.title);
 const oldPct = idx >= 0 ? (Number(existingLogs[idx].percent) || 0) : 0;
@@ -5568,7 +5717,7 @@ const entry = {
 lectureId: String(lec.id),
 title: lec.title,
 percent: bestPct,
-watchedSeconds: Math.floor(watchedSec),
+watchedSeconds: Math.floor(safeWatched),
 durationSeconds: Math.floor(totalSec),
 status: statusLabel
 };
@@ -5595,7 +5744,7 @@ if (supabaseClient) {
 supabaseClient.rpc('update_lecture_watch_progress_rpc', {
 p_lecture_id: String(lec.id),
 p_lecture_title: lec.title,
-p_watched_seconds: Math.floor(watchedSec),
+p_watched_seconds: Math.floor(safeWatched),
 p_duration_seconds: Math.floor(totalSec)
 }).catch(() => {});
 }
@@ -5725,7 +5874,7 @@ let active = true;
 try {
 const { data: roomsData, error: roomsErr } = await supabaseClient
 .from('homework_rooms')
-.select('id, division_id, title, created_at')
+.select('id, division_id, month_id, title, created_at')
 .eq('division_id', student.divisionId)
 .order('created_at', { ascending: false })
 .limit(100);
@@ -5733,6 +5882,7 @@ if (!roomsErr && Array.isArray(roomsData) && active) {
 const mapped = roomsData.map((r) => ({
 id: r.id,
 divisionId: r.division_id,
+monthId: r.month_id || '',
 title: r.title,
 createdAt: r.created_at ? new Date(r.created_at).toLocaleDateString('ar-EG') : ''
 }));
@@ -5746,26 +5896,18 @@ setHomeworkSubmissions((prev) =>
 );
 }
 if (student?.studentCode) {
-let { data: mySubsData, error: mySubsErr } = await supabaseClient
-.from('homework_submissions')
-.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, teacher_grade, review_status, reviewed_at, created_at')
-.eq('division_id', student.divisionId)
-.eq('student_code', student.studentCode)
-.order('created_at', { ascending: false })
-.limit(100);
-if (mySubsErr && /column|teacher_grade|review_status|reviewed_at/i.test(String(mySubsErr.message || ''))) {
-const fallbackSubs = await supabaseClient
+const { data: mySubsData, error: mySubsErr } = await supabaseClient
 .from('homework_submissions')
 .select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, created_at')
 .eq('division_id', student.divisionId)
 .eq('student_code', student.studentCode)
 .order('created_at', { ascending: false })
 .limit(100);
-mySubsData = fallbackSubs.data;
-mySubsErr = fallbackSubs.error;
-}
 if (!mySubsErr && Array.isArray(mySubsData) && active) {
-const mappedSubs = mySubsData.map((s) => ({
+const mappedSubs = mySubsData.map((s) => {
+const rawNote = String(s.teacher_note || '');
+const gm = rawNote.match(/^\[الدرجة:\s*([^\]]+)\]\s*(.*)$/);
+return {
 id: s.id,
 roomId: s.room_id,
 divisionId: s.division_id,
@@ -5774,12 +5916,13 @@ studentName: s.student_name,
 studentPhone: s.student_phone || '',
 imageUrl: s.image_url || '',
 fileName: s.file_name || '',
-teacherNote: s.teacher_note || '',
-teacherGrade: s.teacher_grade || '',
-reviewStatus: s.review_status || 'pending',
-reviewedAt: s.reviewed_at ? new Date(s.reviewed_at).toLocaleString('ar-EG') : '',
+teacherNote: gm ? gm[2] : rawNote,
+teacherGrade: gm ? gm[1] : '',
+reviewStatus: rawNote ? 'approved' : 'pending',
+reviewedAt: '',
 submittedAt: s.created_at ? new Date(s.created_at).toLocaleString('ar-EG') : ''
-}));
+};
+});
 setHomeworkSubmissions((prev) => {
 const others = (prev || []).filter(
 (sub) => !(sub.divisionId === student.divisionId && sub.studentCode === student.studentCode)
@@ -5836,19 +5979,43 @@ supabaseClient.removeChannel(hwChannel);
 } catch (_) {}
 }
 };
-}, [student?.divisionId, student?.studentCode]);
+}, [student?.divisionId, student?.studentCode, activeSection === 'homework']);
 const currentMonth = studentMonths.find((m) => m.id === activeMonthId) || studentMonths[0] || null;
+const activeModalType = activeMediaModal?.type || '';
+const activeModalLecId = activeMediaModal?.lecture?.id ? String(activeMediaModal.lecture.id) : '';
+const activeModalRawUrl = activeModalType === 'video'
+? (activeMediaModal?.lecture?.videoUrl || '')
+: activeModalType === 'doc'
+? (activeMediaModal?.lecture?.docUrl || '')
+: '';
+const hasCurrentMonthAccess = Boolean(
+currentMonth?.isUnlocked || (student?.subscribedMonths || []).includes(currentMonth?.id)
+);
+const activeModalLectureRef = useRef(null);
+activeModalLectureRef.current = activeMediaModal?.lecture || null;
+const handleLectureVideoProgressRef = useRef(null);
+handleLectureVideoProgressRef.current = handleLectureVideoProgress;
+const handleStableMediaProgress = useCallback((cur, dur, forceFlush = false) => {
+const lec = activeModalLectureRef.current;
+if (lec && typeof handleLectureVideoProgressRef.current === 'function') {
+handleLectureVideoProgressRef.current(lec, cur, dur, forceFlush);
+}
+}, []);
+const initialLectureResumeSec = useMemo(() => {
+if (!activeModalLecId || !Array.isArray(student?.lectureLogs)) return 0;
+const found = student.lectureLogs.find(
+(l) => String(l?.lectureId || '') === activeModalLecId || (activeMediaModal?.lecture?.title && l?.title === activeMediaModal.lecture.title)
+);
+return Math.max(0, Math.floor(Number(found?.watchedSeconds) || 0));
+}, [activeModalLecId]);
 useEffect(() => {
 let active = true;
-if (!activeMediaModal) {
+if (!activeModalType) {
 setResolvedMediaUrl('');
 setIsResolvingMedia(false);
 return;
 }
-const hasMonthAccess = Boolean(
-currentMonth?.isUnlocked || (student?.subscribedMonths || []).includes(currentMonth?.id)
-);
-if (!hasMonthAccess) {
+if (!hasCurrentMonthAccess) {
 setResolvedMediaUrl('');
 setIsResolvingMedia(false);
 setActiveMediaModal(null);
@@ -5856,17 +6023,18 @@ notify('⛔ يجب تفعيل كود الشهر أولاً لفتح محتوى �
 if (currentMonth) setVoucherModalMonth(currentMonth);
 return;
 }
-const rawUrl =
-activeMediaModal.type === 'video'
-? activeMediaModal.lecture?.videoUrl || ''
-: activeMediaModal.lecture?.docUrl || '';
-if (!rawUrl) {
+if (!activeModalRawUrl) {
 setResolvedMediaUrl('');
 setIsResolvingMedia(false);
 return;
 }
+if (/^https?:\/\//i.test(String(activeModalRawUrl).trim())) {
+setResolvedMediaUrl(String(activeModalRawUrl).trim());
+setIsResolvingMedia(false);
+return;
+}
 setIsResolvingMedia(true);
-resolveProtectedStorageUrl(rawUrl, 7200, mediaRefreshNonce > 0)
+resolveProtectedStorageUrl(activeModalRawUrl, 7200, mediaRefreshNonce > 0)
 .then((finalUrl) => {
 if (active) setResolvedMediaUrl(finalUrl);
 })
@@ -5876,7 +6044,7 @@ if (active) setIsResolvingMedia(false);
 return () => {
 active = false;
 };
-}, [activeMediaModal, currentMonth, student, mediaRefreshNonce]);
+}, [activeModalType, activeModalLecId, activeModalRawUrl, hasCurrentMonthAccess, mediaRefreshNonce]);
 useEffect(() => {
 if (!activeQuiz || submittedQuizReceipt || !student?.email) return;
 const saveTimer = setTimeout(() => {
@@ -6838,7 +7006,7 @@ notify('تعذر قراءة الصورة، تأكد من اختيار ملف ص�
 return;
 }
 const safeFileName = sanitizeText(file.name, 80);
-const finalHwUrl = await uploadImageToSupabaseOrFallback(imageDataUrl, 'homework');
+const finalHwUrl = await uploadImageToSupabaseOrFallback(imageDataUrl, 'homework', { strict: Boolean(supabaseClient) });
 if (!finalHwUrl) {
 notify('⛔ تعذر رفع صورة الواجب إلى السحابة. تحقق من اتصال الإنترنت وحجم الصورة وحاول مرة أخرى.');
 return;
@@ -8190,28 +8358,36 @@ const logEntry = {
 lectureId: String(lec.id),
 title: lec.title,
 percent: 1,
+watchedSeconds: 0,
 status: `بدأ المشاهدة (${new Date().toLocaleTimeString('ar-EG')})`
+};
+const ensureLoggedWithoutOverwrite = (existingLogs = []) => {
+const alreadyLogged = existingLogs.some((l) => String(l?.lectureId || '') === String(lec.id) || l?.title === lec.title);
+if (alreadyLogged) return { alreadyLogged: true, nextLogs: existingLogs };
+return { alreadyLogged: false, nextLogs: [logEntry, ...existingLogs.slice(0, 49)] };
 };
 setStudents((prev) =>
 prev.map((st) => {
 if (st.email?.toLowerCase() !== student.email.toLowerCase()) return st;
 const existingLogs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
-const alreadyLogged = existingLogs.some((l) => l.title === lec.title);
+const { alreadyLogged, nextLogs } = ensureLoggedWithoutOverwrite(existingLogs);
+if (alreadyLogged) return st;
 return {
 ...st,
-lecturesWatched: alreadyLogged ? (st.lecturesWatched || 0) : (st.lecturesWatched || 0) + 1,
-lectureLogs: [logEntry, ...existingLogs.slice(0, 49)]
+lecturesWatched: (st.lecturesWatched || 0) + 1,
+lectureLogs: nextLogs
 };
 })
 );
 setStudent((prev) => {
 if (!prev) return prev;
 const existingLogs = Array.isArray(prev.lectureLogs) ? prev.lectureLogs : [];
-const alreadyLogged = existingLogs.some((l) => l.title === lec.title);
+const { alreadyLogged, nextLogs } = ensureLoggedWithoutOverwrite(existingLogs);
+if (alreadyLogged) return prev;
 return {
 ...prev,
-lecturesWatched: alreadyLogged ? (prev.lecturesWatched || 0) : (prev.lecturesWatched || 0) + 1,
-lectureLogs: [logEntry, ...existingLogs.slice(0, 49)]
+lecturesWatched: (prev.lecturesWatched || 0) + 1,
+lectureLogs: nextLogs
 };
 });
 }
@@ -8620,7 +8796,8 @@ return (
 key={parsedVid.youtubeId}
 videoId={parsedVid.youtubeId}
 title={activeMediaModal.lecture.title}
-onProgress={(cur, dur) => handleLectureVideoProgress(activeMediaModal.lecture, cur, dur)}
+initialTimeSec={initialLectureResumeSec}
+onProgress={handleStableMediaProgress}
 />
 );
 }
@@ -9254,6 +9431,9 @@ window.localStorage.setItem('mra_leaderboard_weights_v1', JSON.stringify(leaderb
 } catch (_) {}
 }, [leaderboardWeights]);
 const detailInFlightRef = useRef({});
+const detailReqSeqRef = useRef(0);
+const expandedStudentIdRef = useRef(null);
+useEffect(() => { expandedStudentIdRef.current = expandedStudentId; }, [expandedStudentId]);
 const [copiedVoucherCode, setCopiedVoucherCode] = useState('');
 const handleCopyVoucherCode = async (rawCode) => {
 const codeStr = String(rawCode || '').trim();
@@ -9293,10 +9473,14 @@ if (!st) return;
 const stKey = String(st.id || st.email || '');
 if (!stKey) return;
 const cachedEntry = studentDetailsCache[stKey];
-const isFreshCache = cachedEntry && cachedEntry.source === 'server' && cachedEntry.loadedAtMs && (Date.now() - cachedEntry.loadedAtMs < 60000);
-if (!forceRefresh && isFreshCache) return;
+const isFreshCache = cachedEntry && cachedEntry.source === 'server' && cachedEntry.loadedAtMs && (Date.now() - cachedEntry.loadedAtMs < 30000);
+if (!forceRefresh && isFreshCache) {
+setStudentDetailError('');
+return;
+}
 if (detailInFlightRef.current[stKey]) return;
 detailInFlightRef.current[stKey] = true;
+const reqId = ++detailReqSeqRef.current;
 setLoadingStudentDetailId(stKey);
 setStudentDetailError('');
 try {
@@ -9307,6 +9491,7 @@ let attempts = (safeAdminResults || []).filter(
 );
 let lectureLogs = Array.isArray(st.lectureLogs) ? st.lectureLogs : [];
 let fetchedFromServer = false;
+let attemptsErrorMsg = '';
 if (supabaseClient) {
 try {
 let { data: tSess } = await supabaseClient.auth.getSession();
@@ -9316,24 +9501,24 @@ await supabaseClient.auth.refreshSession().catch(() => {});
 } catch (_) {}
 const validUuid = typeof st.id === 'string' && /^[0-9a-f-]{36}$/i.test(st.id);
 const cleanEm = String(st.email || '').trim().toLowerCase();
-const safeEmQuoted = cleanEm.replace(/["\\]/g, '');
 const quizCols = 'id, quiz_id, division_id, student_id, student_email, student_name, score, max_score, time_taken, cheating_attempts, submitted_at';
-const [attRes, profRes] = await Promise.all([
+const [attByIdRes, attByEmailRes, profRes] = await Promise.all([
 validUuid
 ? supabaseClient
 .from('quiz_attempts')
 .select(quizCols)
-.or(safeEmQuoted ? `student_id.eq.${st.id},student_email.ilike."${safeEmQuoted}"` : `student_id.eq.${st.id}`)
+.eq('student_id', st.id)
 .order('submitted_at', { ascending: false })
 .limit(100)
-: cleanEm
+: Promise.resolve({ data: null, error: null, skipped: true }),
+cleanEm
 ? supabaseClient
 .from('quiz_attempts')
 .select(quizCols)
 .ilike('student_email', cleanEm)
 .order('submitted_at', { ascending: false })
 .limit(100)
-: Promise.resolve({ data: null, error: null }),
+: Promise.resolve({ data: null, error: null, skipped: true }),
 validUuid
 ? supabaseClient
 .from('student_profiles')
@@ -9346,14 +9531,26 @@ validUuid
 .select('lecture_logs, lectures_watched, total_quiz_points')
 .ilike('email', cleanEm)
 .maybeSingle()
-: Promise.resolve({ data: null, error: null })
+: Promise.resolve({ data: null, error: null, skipped: true })
 ]);
-if (attRes?.error) {
-console.warn('[MRA] fetchStudentDetailLazy quiz_attempts error:', attRes.error.code || attRes.error.message);
-setStudentDetailError('تعذر تحديث محاولات الطالب من السيرفر حالياً — يتم عرض البيانات المحفوظة مؤقتاً.');
-} else if (Array.isArray(attRes?.data)) {
+const idOk = !attByIdRes?.skipped && !attByIdRes?.error && Array.isArray(attByIdRes?.data);
+const emOk = !attByEmailRes?.skipped && !attByEmailRes?.error && Array.isArray(attByEmailRes?.data);
+if (idOk || emOk) {
 fetchedFromServer = true;
-attempts = attRes.data.map((r) => ({
+const mergedRawMap = new Map();
+const addRows = (rows) => {
+(Array.isArray(rows) ? rows : []).forEach((r) => {
+if (r && r.id != null) mergedRawMap.set(String(r.id), r);
+});
+};
+if (idOk) addRows(attByIdRes.data);
+if (emOk) addRows(attByEmailRes.data);
+const mergedRaw = Array.from(mergedRawMap.values()).sort((a, b) => {
+const ta = a?.submitted_at ? Date.parse(a.submitted_at) || 0 : 0;
+const tb = b?.submitted_at ? Date.parse(b.submitted_at) || 0 : 0;
+return tb - ta;
+});
+attempts = mergedRaw.map((r) => ({
 id: r.id,
 quizId: r.quiz_id,
 divisionId: r.division_id,
@@ -9377,8 +9574,12 @@ byId.set(String(a.id), { ...old, ...a });
 return Array.from(byId.values());
 });
 }
+} else if (!attByIdRes?.skipped || !attByEmailRes?.skipped) {
+const errObj = attByIdRes?.error || attByEmailRes?.error;
+console.warn('[MRA] fetchStudentDetailLazy quiz_attempts error:', errObj?.code || errObj?.message || 'unknown');
+attemptsErrorMsg = 'تعذر تحديث محاولات الطالب من السيرفر حالياً — يتم عرض البيانات المحفوظة مؤقتاً.';
 }
-if (!profRes?.error && profRes?.data) {
+if (!profRes?.skipped && !profRes?.error && profRes?.data) {
 fetchedFromServer = true;
 if (Array.isArray(profRes.data.lecture_logs)) {
 lectureLogs = profRes.data.lecture_logs;
@@ -9399,32 +9600,57 @@ totalQuizPoints: Number(profRes.data.total_quiz_points) ?? s.totalQuizPoints ?? 
 }
 }
 }
-setStudentDetailsCache((prev) => ({
+const finishedAtMs = Date.now();
+setStudentDetailsCache((prev) => {
+const existing = prev[stKey];
+if (existing && existing.source === 'server' && !fetchedFromServer && existing.loadedAtMs > finishedAtMs - 600000) {
+return prev;
+}
+return {
 ...prev,
 [stKey]: {
 attempts,
 lectureLogs,
-loadedAt: new Date().toLocaleTimeString('ar-EG'),
-loadedAtMs: Date.now(),
+loadedAt: new Date(finishedAtMs).toLocaleTimeString('ar-EG'),
+loadedAtMs: finishedAtMs,
 source: fetchedFromServer ? 'server' : 'cache'
 }
-}));
+};
+});
+if (expandedStudentIdRef.current === stKey && detailReqSeqRef.current === reqId) {
+setStudentDetailError(attemptsErrorMsg);
+}
 } catch (err) {
 console.warn('[MRA] fetchStudentDetailLazy exception:', err?.message || err);
+if (expandedStudentIdRef.current === stKey && detailReqSeqRef.current === reqId) {
 setStudentDetailError('تعذر الاتصال بالسيرفر لتحديث البيانات — يتم عرض البيانات المحفوظة مؤقتاً.');
+}
 } finally {
 delete detailInFlightRef.current[stKey];
+if (detailReqSeqRef.current === reqId) {
 setLoadingStudentDetailId(null);
 }
+}
 };
+useEffect(() => {
+if (activeTab !== 'student-results' || !expandedStudentId) return undefined;
+const onOnlineReconnect = () => {
+const targetSt = safeStudents.find((s) => String(s?.id || s?.email || '') === expandedStudentId);
+if (targetSt) fetchStudentDetailLazy(targetSt, true);
+};
+window.addEventListener('online', onOnlineReconnect);
+return () => window.removeEventListener('online', onOnlineReconnect);
+}, [activeTab, expandedStudentId, safeStudents]);
 const handleToggleExpandStudent = (st) => {
 const stKey = String(st?.id || st?.email || '');
 if (!stKey) return;
 if (expandedStudentId === stKey) {
 setExpandedStudentId(null);
+setStudentDetailError('');
 return;
 }
 setExpandedStudentId(stKey);
+setStudentDetailError('');
 fetchStudentDetailLazy(st, false);
 };
 const handleServerSearchStudents = async () => {
@@ -11044,24 +11270,18 @@ createdAt: r.created_at ? new Date(r.created_at).toLocaleDateString('ar-EG') : (
 });
 });
 }
-let { data: subsData, error: subsErr } = await supabaseClient
-.from('homework_submissions')
-.select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, teacher_grade, review_status, reviewed_at, created_at')
-.order('created_at', { ascending: false })
-.limit(500);
-if (subsErr && /column|teacher_grade|review_status|reviewed_at/i.test(String(subsErr.message || ''))) {
-const fbAdminSubs = await supabaseClient
+const { data: subsData, error: subsErr } = await supabaseClient
 .from('homework_submissions')
 .select('id, room_id, division_id, student_code, student_name, student_phone, image_url, file_name, teacher_note, created_at')
 .order('created_at', { ascending: false })
 .limit(500);
-subsData = fbAdminSubs.data;
-subsErr = fbAdminSubs.error;
-}
 if (!subsErr && Array.isArray(subsData) && active) {
 const roomTitleById = new Map((roomsData || []).map((r) => [r.id, r.title]));
 setHomeworkSubmissions(
-subsData.map((s) => ({
+subsData.map((s) => {
+const rawNote = String(s.teacher_note || '');
+const gm = rawNote.match(/^\[الدرجة:\s*([^\]]+)\]\s*(.*)$/);
+return {
 id: s.id,
 roomId: s.room_id,
 roomTitle: roomTitleById.get(s.room_id) || '',
@@ -11071,12 +11291,13 @@ studentName: s.student_name,
 studentPhone: s.student_phone || '',
 imageUrl: s.image_url || '',
 fileName: s.file_name || '',
-teacherNote: s.teacher_note || '',
-teacherGrade: s.teacher_grade || '',
-reviewStatus: s.review_status || 'pending',
-reviewedAt: s.reviewed_at ? new Date(s.reviewed_at).toLocaleString('ar-EG') : '',
+teacherNote: gm ? gm[2] : rawNote,
+teacherGrade: gm ? gm[1] : '',
+reviewStatus: rawNote ? 'approved' : 'pending',
+reviewedAt: '',
 submittedAt: s.created_at ? new Date(s.created_at).toLocaleString('ar-EG') : ''
-}))
+};
+})
 );
 }
 } catch (_) {}
@@ -11084,7 +11305,7 @@ submittedAt: s.created_at ? new Date(s.created_at).toLocaleString('ar-EG') : ''
 return () => {
 active = false;
 };
-}, [isTeacherLoggedIn]);
+}, [isTeacherLoggedIn, activeTab === 'homework-rooms']);
 const extractPlatformStoragePath = (rawUrl) => {
 const raw = String(rawUrl || '').trim();
 if (!raw || raw.startsWith('data:')) return '';
@@ -13663,7 +13884,7 @@ className={`mra-table-row cursor-pointer transition-colors ${isExpanded ? 'bg-em
 ملف الدرجات والحضور: {st.fullName}
 </h3>
 <p className="text-[11px] text-slate-400">
-كود: {st.studentCode || '—'} • {stDivObj ? `${stDivObj.title} ${stDivObj.subtitle}` : ''} {cached?.loadedAt ? `• آخر تحديث: ${cached.loadedAt}` : ''}
+كود: {st.studentCode || '—'} • {stDivObj ? `${stDivObj.title} ${stDivObj.subtitle}` : ''} {cached?.loadedAt ? `• آخر تحديث: ${cached.loadedAt} (${cached.source === 'server' ? 'محدّث من السيرفر ✓' : 'بيانات مؤقتة'})` : ''}
 </p>
 </div>
 <button
