@@ -288,8 +288,13 @@ const realtimeWebSocketEnabled = isRealtimeWebSocketAllowed();
 const supabaseClient =
 isSupabaseConfigured && window.supabase
 ? window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
+auth: {
+autoRefreshToken: true,
+persistSession: true,
+detectSessionInUrl: true
+},
 realtime: {
-params: realtimeWebSocketEnabled ? undefined : { eventsPerSecond: 0 },
+params: realtimeWebSocketEnabled ? { eventsPerSecond: 10 } : { eventsPerSecond: 0 },
 transport: realtimeWebSocketEnabled ? undefined : function DisabledRealtimeTransport() {
 this.connect = function () {};
 this.disconnect = function () {};
@@ -667,10 +672,22 @@ const TEACHER_ONLY_STORE_KEYS = [
 const CLOUD_REQUIRED = isSupabaseConfigured;
 const CLOUD_UNAVAILABLE_MSG = 'تعذر الاتصال بخدمة الحسابات الآمنة. تحقق من الإنترنت ثم أعد تحميل الصفحة.';
 const GENERIC_AUTH_ERROR = 'بيانات الدخول غير صحيحة، أو الحساب يحتاج تفعيل الإيميل.';
+const GENERIC_SIGNUP_ERROR = 'تعذر إنشاء الحساب حالياً. تحقق من البيانات واتصال الإنترنت ثم حاول مرة أخرى.';
+function mraExtractAuthErrorText(err) {
+if (!err) return '';
+if (typeof err === 'string') return err.trim();
+if (typeof err === 'object') {
+const parts = [err.message, err.error_description, err.code, err.error]
+.filter((v) => typeof v === 'string' && v.trim() && v.trim() !== '[object Object]');
+return parts.join(' | ').trim();
+}
+return '';
+}
 function mraMapAuthErrorToArabic(err, fallback = GENERIC_AUTH_ERROR) {
+const safeFallback = (typeof fallback === 'string' && fallback.trim()) ? fallback : GENERIC_AUTH_ERROR;
 const status = Number(err?.status || 0);
-const raw = String(err?.message || err?.code || err || '').toLowerCase();
-if (!raw && status === 0) return fallback;
+const raw = mraExtractAuthErrorText(err).toLowerCase();
+if (!raw && status === 0) return safeFallback;
 if (status === 429 || /over_email_send_rate_limit|rate_limit|too many requests|for security purposes/i.test(raw)) {
 return '⏳ تم الوصول للحد المؤقت لطلبات البريد حالياً. يرجى الانتظار عدة دقائق ثم المحاولة مرة واحدة فقط.';
 }
@@ -689,13 +706,70 @@ return 'كلمة المرور الجديدة يجب أن تكون مختلفة �
 if (/weak_password|password should be|at least 6|at least 8/i.test(raw)) {
 return 'كلمة المرور ضعيفة. يرجى استخدام 8 أحرف على الأقل تحتوي على حروف وأرقام.';
 }
-if (/already registered|user_already_exists|email_exists/i.test(raw)) {
+if (/already registered|user_already_exists|email_exists|already been registered/i.test(raw)) {
 return 'هذا البريد الإلكتروني مسجل بالفعل. يمكنك تسجيل الدخول أو استعادة كلمة المرور.';
 }
-if (/failed to fetch|network|timeout|load failed|err_internet/i.test(raw)) {
+if (/failed to fetch|network|timeout|load failed|err_internet|aborted/i.test(raw)) {
 return 'تعذر الاتصال بالخادم حالياً. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
 }
-return fallback;
+return safeFallback;
+}
+function mraMapSignUpErrorToArabic(err) {
+const status = Number(err?.status || 0);
+const raw = mraExtractAuthErrorText(err).toLowerCase();
+if (!raw && status === 0) {
+return { field: 'general', message: GENERIC_SIGNUP_ERROR };
+}
+if (status === 429 || /over_email_send_rate_limit|rate_limit|too many requests|for security purposes/i.test(raw)) {
+return {
+field: 'general',
+message: '⏳ تم الوصول للحد المؤقت لطلبات إنشاء الحساب وإرسال رسائل التفعيل حالياً. يرجى الانتظار عدة دقائق ثم المحاولة مرة واحدة فقط (دون ضغط متكرر)، أو التواصل مع الدعم الفني.'
+};
+}
+if (/already registered|user_already_exists|email_exists|already been registered/i.test(raw)) {
+return {
+field: 'email',
+emailExists: true,
+message: 'هذا البريد الإلكتروني مسجل بالفعل — انتقل لتبويب «تسجيل الدخول» أو استخدم «نسيت كلمة المرور».'
+};
+}
+if (/email_address_invalid|invalid email|unable to validate email|email_address_not_authorized|is invalid/i.test(raw)) {
+return {
+field: 'email',
+message: 'البريد الإلكتروني المدخل غير صالح أو غير مقبول. يرجى إدخال بريد إلكتروني شخصي صحيح (مثل Gmail).'
+};
+}
+if (/weak_password|password should be|at least 6|at least 8/i.test(raw)) {
+return {
+field: 'password',
+message: 'كلمة المرور ضعيفة. يرجى استخدام 8 أحرف على الأقل تحتوي على حروف إنجليزية وأرقام.'
+};
+}
+if (/signup_disabled|signups not allowed|email_provider_disabled/i.test(raw)) {
+return {
+field: 'general',
+message: 'إنشاء الحسابات الجديدة متوقف مؤقتاً على الخادم. يرجى التواصل مع الدعم الفني.'
+};
+}
+if (/error sending confirmation|confirmation mail|smtp|mail server|email_send/i.test(raw)) {
+return {
+field: 'general',
+message: 'تعذر إرسال رسالة تفعيل البريد الإلكتروني حالياً بسبب ضغط مؤقت على خدمة البريد. يرجى المحاولة بعد دقائق أو التواصل مع الدعم الفني.'
+};
+}
+if (/database error saving new user/i.test(raw)) {
+return {
+field: 'general',
+message: 'حدث تعارض مؤقت أثناء حفظ بيانات الحساب الجديد على الخادم. تأكد من عدم تسجيل البريد أو رقم الهاتف مسبقاً ثم أعد المحاولة.'
+};
+}
+if (/failed to fetch|network|timeout|load failed|err_internet|aborted/i.test(raw)) {
+return {
+field: 'general',
+message: 'تعذر الاتصال بالخادم حالياً. تحقق من اتصال الإنترنت ثم أعد محاولة إنشاء الحساب.'
+};
+}
+return { field: 'general', message: GENERIC_SIGNUP_ERROR };
 }
 const GlobalRateGuard = (() => {
 const actionTimestamps = {};
@@ -780,9 +854,20 @@ return payload;
 const MraRealtimeHub = (() => {
 const keyListeners = new Map();
 let channel = null;
+let channelStatus = 'IDLE';
+let onlineHooked = false;
+const tearDownChannel = () => {
+if (channel && supabaseClient && typeof supabaseClient.removeChannel === 'function') {
+try { supabaseClient.removeChannel(channel); } catch (_) {}
+}
+channel = null;
+channelStatus = 'IDLE';
+};
 const ensureChannel = () => {
-if (channel || !supabaseClient || !realtimeWebSocketEnabled || typeof supabaseClient.channel !== 'function') return;
+if (channel || keyListeners.size === 0 || !supabaseClient || !realtimeWebSocketEnabled || typeof supabaseClient.channel !== 'function') return;
+if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 try {
+channelStatus = 'SUBSCRIBING';
 channel = supabaseClient
 .channel('mra_unified_platform_store_sync')
 .on(
@@ -800,12 +885,30 @@ try { cb(cleanVal); } catch (_) {}
 });
 }
 )
-.subscribe();
+.subscribe((status) => {
+channelStatus = status || 'UNKNOWN';
+if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+tearDownChannel();
+}
+});
 } catch (_) {
 channel = null;
+channelStatus = 'ERROR';
 }
 };
+const ensureOnlineRecovery = () => {
+if (onlineHooked || typeof window === 'undefined') return;
+onlineHooked = true;
+window.addEventListener('online', () => {
+if (keyListeners.size > 0 && !channel) {
+ensureChannel();
+}
+});
+};
 return {
+getStatus() {
+return channelStatus;
+},
 subscribe(key, cb) {
 if (!key || TEACHER_ONLY_STORE_KEYS.includes(key)) return () => {};
 let set = keyListeners.get(key);
@@ -814,6 +917,7 @@ set = new Set();
 keyListeners.set(key, set);
 }
 set.add(cb);
+ensureOnlineRecovery();
 ensureChannel();
 return () => {
 const cur = keyListeners.get(key);
@@ -821,9 +925,8 @@ if (cur) {
 cur.delete(cb);
 if (cur.size === 0) keyListeners.delete(key);
 }
-if (keyListeners.size === 0 && channel && supabaseClient && typeof supabaseClient.removeChannel === 'function') {
-try { supabaseClient.removeChannel(channel); } catch (_) {}
-channel = null;
+if (keyListeners.size === 0) {
+tearDownChannel();
 }
 };
 }
@@ -832,7 +935,38 @@ channel = null;
 const MraAuthHub = (() => {
 const listeners = new Set();
 let sub = null;
+let recoveryHooked = false;
+let lastRefreshAttemptAt = 0;
+const tryRefreshExpiringSession = async () => {
+if (!supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.getSession !== 'function') return;
+if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+const now = Date.now();
+if (now - lastRefreshAttemptAt < 30000) return;
+lastRefreshAttemptAt = now;
+try {
+const { data } = await supabaseClient.auth.getSession();
+const sess = data?.session || null;
+if (!sess || !sess.expires_at) return;
+const msLeft = sess.expires_at * 1000 - Date.now();
+if (msLeft < 120000 && typeof supabaseClient.auth.refreshSession === 'function') {
+await supabaseClient.auth.refreshSession().catch(() => {});
+}
+} catch (_) {
+// Never sign out on temporary network error; Supabase keeps session locally until online.
+}
+};
+const ensureRecoveryHooks = () => {
+if (recoveryHooked || typeof window === 'undefined') return;
+recoveryHooked = true;
+window.addEventListener('online', () => { tryRefreshExpiringSession(); });
+if (typeof document !== 'undefined') {
+document.addEventListener('visibilitychange', () => {
+if (document.visibilityState === 'visible') tryRefreshExpiringSession();
+});
+}
+};
 const ensureAuthSub = () => {
+ensureRecoveryHooks();
 if (sub || !supabaseClient || !supabaseClient.auth || typeof supabaseClient.auth.onAuthStateChange !== 'function') return;
 try {
 const res = supabaseClient.auth.onAuthStateChange((event, session) => {
@@ -5413,6 +5547,15 @@ totalQuizPoints: 0,
 lectureLogs: []
 };
 if (restored.boundDevice && restored.boundDevice !== deviceFingerprint) return;
+if (!existing) {
+await syncStudentProfileImmediately(restored).catch((e) => console.warn('[MRA] post-verify profile sync warn:', e?.message || e));
+setStudents((prev) => {
+const list = Array.isArray(prev) ? prev : [];
+const em = String(restored.email || '').toLowerCase();
+const filtered = list.filter((s) => String(s?.id) !== String(restored.id) && (!em || String(s?.email || '').toLowerCase() !== em));
+return [restored, ...filtered];
+});
+}
 setStudent(restored);
 } catch (_) {}
 })();
@@ -6651,6 +6794,7 @@ return;
 }
 registerInFlightRef.current = true;
 setIsRegistering(true);
+setRegErrors({});
 try {
 const cleanName = sanitizeText(regForm.fullName, 80).trim();
 const cleanEmail = sanitizeText(regForm.email, 100).trim().toLowerCase();
@@ -6659,7 +6803,10 @@ const cleanPrPhone = sanitizeText(regForm.parentPhone, 15).trim();
 const errs = {};
 if (cleanName.split(/\s+/).length < 3) errs.fullName = 'يرجى كتابة الاسم الثلاثي أو الرباعي بالكامل.';
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) errs.email = 'يرجى إدخال إيميل شخصي صحيح.';
-if (students.some((s) => s.email.toLowerCase() === cleanEmail)) errs.email = 'هذا الإيميل مسجل بالفعل! قم بتسجيل الدخول.';
+if ((Array.isArray(students) ? students : []).some((s) => String(s?.email || '').toLowerCase() === cleanEmail)) {
+errs.email = 'هذا البريد الإلكتروني مسجل بالفعل — انتقل لتبويب «تسجيل الدخول» أو استخدم «نسيت كلمة المرور».';
+errs.emailExists = true;
+}
 const phoneRx = /^01[0125][0-9]{8}$/;
 if (!phoneRx.test(cleanStPhone)) errs.studentPhone = 'أدخل رقم هاتف الطالب الصحيح (11 رقم).';
 if (!phoneRx.test(cleanPrPhone)) errs.parentPhone = 'أدخل رقم هاتف ولي الأمر الصحيح (11 رقم).';
@@ -6677,7 +6824,7 @@ if (Object.keys(errs).length > 0) return;
 let needsEmailConfirmation = false;
 let authUserId = null;
 if (CLOUD_REQUIRED && !supabaseClient) {
-setRegErrors({ email: CLOUD_UNAVAILABLE_MSG });
+setRegErrors({ general: CLOUD_UNAVAILABLE_MSG });
 return;
 }
 if (supabaseClient) {
@@ -6689,8 +6836,12 @@ window.location &&
 : undefined;
 let signUpData = null;
 let signUpErr = null;
-for (let attempt = 0; attempt < 3; attempt += 1) {
-const res = await MraLoadingBus.wrap('جارٍ إنشاء الحساب وإرسال رابط التفعيل...', () => supabaseClient.auth.signUp({
+for (let attempt = 0; attempt < 2; attempt += 1) {
+const attemptStartedAt = Date.now();
+try {
+const res = await MraLoadingBus.wrap('جارٍ إنشاء الحساب وإرسال رابط التفعيل...', () =>
+withTimeoutGuard(
+supabaseClient.auth.signUp({
 email: cleanEmail,
 password: regForm.password,
 options: {
@@ -6702,40 +6853,54 @@ parent_phone: cleanPrPhone,
 division_id: regForm.divisionId
 }
 }
-}));
-signUpData = res.data;
-signUpErr = res.error;
+}),
+25000,
+'timeout'
+)
+);
+signUpData = res?.data || null;
+signUpErr = res?.error || null;
+} catch (thrownErr) {
+signUpData = null;
+signUpErr = thrownErr || { message: 'network' };
+}
 if (!signUpErr) break;
+const elapsedMs = Date.now() - attemptStartedAt;
 const status = Number(signUpErr.status || 0);
-const msgRaw = String(signUpErr.message || signUpErr.code || '');
-const isRateLimit = status === 429 || /rate_limit|over_email_send_rate_limit|too many requests/i.test(msgRaw);
-const isTransientNet = status >= 500 || status === 0 || /failed to fetch|network|timeout/i.test(msgRaw);
-if (isRateLimit || !isTransientNet || attempt === 2) break;
-const jitter = Math.floor(Math.random() * 400);
-await new Promise((r) => setTimeout(r, 700 * Math.pow(2, attempt) + jitter));
+const msgRaw = mraExtractAuthErrorText(signUpErr);
+const isImmediatePreflightNetErr =
+attempt === 0 &&
+status === 0 &&
+elapsedMs < 4000 &&
+/failed to fetch|load failed|err_internet/i.test(msgRaw) &&
+!/timeout/i.test(msgRaw);
+if (!isImmediatePreflightNetErr) break;
+await new Promise((r) => setTimeout(r, 800));
 }
 if (signUpErr) {
-const status = Number(signUpErr.status || 0);
-const msgRaw = String(signUpErr.message || signUpErr.code || '');
-const isRateLimit = status === 429 || /rate_limit|over_email_send_rate_limit|too many requests/i.test(msgRaw);
-console.warn('[MRA] student signUp failed:', { status, code: signUpErr.code || '', isRateLimit });
-if (isRateLimit) {
-setRegErrors({
-email: '⏳ تم الوصول للحد المؤقت لإرسال رسائل تفعيل البريد حالياً. يرجى الانتظار عدة دقائق ثم المحاولة مرة واحدة فقط (دون ضغط متكرر)، أو التواصل مع الدعم الفني.'
-});
-} else if (/already registered|user_already_exists/i.test(msgRaw)) {
-setRegErrors({
-email: 'هذا البريد الإلكتروني مسجل بالفعل — انتقل لتبويب «تسجيل الدخول» أو استخدم «نسيت كلمة المرور».'
-});
-} else {
-setRegErrors({
-email: `تعذر إنشاء الحساب حالياً (${sanitizeText(signUpErr.message || 'تحقق من البيانات والإنترنت ثم حاول مجدداً', 120)}).`
-});
-}
+const mapped = mraMapSignUpErrorToArabic(signUpErr);
+console.warn('[MRA] student signUp failed:', { status: Number(signUpErr.status || 0), code: signUpErr.code || '', field: mapped.field });
+const nextErrs = {};
+nextErrs[mapped.field] = mapped.message;
+if (mapped.emailExists) nextErrs.emailExists = true;
+setRegErrors(nextErrs);
 return;
 }
-authUserId = signUpData?.user?.id || null;
-const isEmailAlreadyConfirmed = Boolean(signUpData?.user?.email_confirmed_at);
+if (!signUpData?.user?.id) {
+setRegErrors({ general: GENERIC_SIGNUP_ERROR });
+return;
+}
+const isSilentDuplicateEmail =
+Array.isArray(signUpData.user.identities) && signUpData.user.identities.length === 0;
+if (isSilentDuplicateEmail) {
+setRegErrors({
+email: 'هذا البريد الإلكتروني مسجل بالفعل — انتقل لتبويب «تسجيل الدخول» أو استخدم «نسيت كلمة المرور».',
+emailExists: true
+});
+return;
+}
+authUserId = signUpData.user.id;
+const isEmailAlreadyConfirmed = Boolean(signUpData.user.email_confirmed_at);
 needsEmailConfirmation = !isEmailAlreadyConfirmed || !signUpData?.session;
 if (needsEmailConfirmation && signUpData?.session) {
 try { await supabaseClient.auth.signOut(); } catch (_) {}
@@ -6758,16 +6923,18 @@ lecturesWatched: 0,
 totalQuizPoints: 0,
 lectureLogs: []
 };
+const capturedPassword = regForm.password;
+setRegForm((prev) => ({ ...prev, password: '' }));
 if (needsEmailConfirmation) {
 setResendLinkUsed(false);
 setPendingVerification({
 email: cleanEmail,
-password: regForm.password,
+password: capturedPassword,
 student: createdStudent
 });
 setVerifyCodeInput('');
 setVerifyErrorMsg('');
-notify('📩 تم إرسال رسالة التفعيل إلى إيميلك — افتحها واضغط على الرابط، وتفقد مجلد Spam لو لم تظهر.');
+notify('✅ تم إنشاء حسابك بنجاح! تم إرسال رابط التفعيل إلى إيميلك — افتح الرسالة واضغط على الرابط، وتفقد مجلد Spam لو لم تظهر.');
 return;
 }
 setStudents((prev) => {
@@ -6785,7 +6952,14 @@ console.warn('[MRA] student_profiles sync retry failed:', retrySync?.error);
 }
 }
 setStudent(createdStudent);
-notify('تم إنشاء حسابك وحفظ بياناتك بنجاح!');
+notify('✅ تم إنشاء حسابك وحفظ بياناتك بنجاح! أهلاً بك في منصة Mr.A Elqweay.');
+} catch (unexpectedErr) {
+const mapped = mraMapSignUpErrorToArabic(unexpectedErr);
+console.warn('[MRA] student signUp unexpected error:', unexpectedErr?.code || unexpectedErr?.name || 'unknown');
+const nextErrs = {};
+nextErrs[mapped.field] = mapped.message;
+if (mapped.emailExists) nextErrs.emailExists = true;
+setRegErrors(nextErrs);
 } finally {
 registerInFlightRef.current = false;
 setIsRegistering(false);
@@ -7113,7 +7287,7 @@ return (
 <Mail className="w-8 h-8" />
 </div>
 <h2 className="text-lg sm:text-xl font-black text-emerald-400">
-تم إرسال كود تأكيد الإيميل على الجيميل بتاعك
+✅ تم إنشاء حسابك بنجاح! يتبقى تأكيد بريدك الإلكتروني
 </h2>
 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
 تم إرسال رابط التفعيل إلى بريدك <strong className="font-mono text-cyan-300">{pendingVerification.email}</strong> في رسالة على الجيميل مكتوب عليها من بره <strong className="text-emerald-400">Supabase</strong> — ادخل عليها وهتلاقي الرابط موجود جوه واضغط عليه لتأكيد إيميلك.
@@ -7425,7 +7599,7 @@ className={`grid grid-cols-2 p-1.5 rounded-2xl mb-6 border ${
 >
 <button
 type="button"
-onClick={() => setAuthTab('login')}
+onClick={() => { setAuthTab('login'); setLoginError(''); setRegErrors({}); }}
 className={`py-3 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer ${
                         authTab === 'login'
                           ? 'bg-gradient-to-l from-emerald-500 to-cyan-600 text-white shadow'
@@ -7436,7 +7610,7 @@ className={`py-3 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer ${
 </button>
 <button
 type="button"
-onClick={() => setAuthTab('register')}
+onClick={() => { setAuthTab('register'); setLoginError(''); setRegErrors({}); }}
 className={`py-3 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer ${
                         authTab === 'register'
                           ? 'bg-gradient-to-l from-emerald-500 to-cyan-600 text-white shadow'
@@ -7618,6 +7792,11 @@ className="text-xs font-bold text-cyan-400 hover:underline cursor-pointer disabl
 اكتب اسمك الثلاثي أو الرباعي بالكامل ورقمك ورقم ولي أمرك لإرسال التقارير والشهادات
 </p>
 </div>
+{regErrors.general && (
+<div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold leading-relaxed">
+{regErrors.general}
+</div>
+)}
 <div>
 <label className="block text-xs font-bold mb-1 text-slate-400">الاسم الثلاثي / الرباعي بالكامل *</label>
 <input
@@ -7642,12 +7821,35 @@ required
 maxLength={100}
 placeholder="student@gmail.com"
 value={regForm.email}
-onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+onChange={(e) => {
+setRegForm({ ...regForm, email: e.target.value });
+if (regErrors.email || regErrors.emailExists || regErrors.general) {
+setRegErrors((prev) => ({ ...prev, email: '', emailExists: false, general: '' }));
+}
+}}
 className={`w-full px-4 py-3 rounded-xl border text-sm font-mono text-right outline-none ${
                             darkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300'
                           }`}
 />
-{regErrors.email && <p className="text-[11px] text-rose-400 font-bold mt-1">{regErrors.email}</p>}
+{regErrors.email && (
+<div className="mt-1.5 space-y-1.5">
+<p className="text-[11px] text-rose-400 font-bold">{regErrors.email}</p>
+{regErrors.emailExists && (
+<button
+type="button"
+onClick={() => {
+setLoginEmail(sanitizeText(regForm.email, 100).trim().toLowerCase());
+setRegErrors({});
+setLoginError('');
+setAuthTab('login');
+}}
+className="text-[11px] font-extrabold text-cyan-400 hover:underline cursor-pointer"
+>
+← الانتقال إلى تسجيل الدخول بهذا البريد
+</button>
+)}
+</div>
+)}
 </div>
 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
 <div>
