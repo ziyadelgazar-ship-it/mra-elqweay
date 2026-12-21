@@ -717,18 +717,28 @@ return safeFallback;
 function mraMapSignUpErrorToArabic(err) {
 const status = Number(err?.status || 0);
 const raw = mraExtractAuthErrorText(err).toLowerCase();
+const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+if (isOffline && status === 0) {
+return {
+field: 'general',
+kind: 'network_offline',
+message: 'لا يوجد اتصال بالإنترنت حالياً على جهازك. تأكد من تشغيل الإنترنت ثم أعد محاولة إنشاء الحساب.'
+};
+}
 if (!raw && status === 0) {
-return { field: 'general', message: GENERIC_SIGNUP_ERROR };
+return { field: 'general', kind: 'unknown', message: GENERIC_SIGNUP_ERROR };
 }
 if (status === 429 || /over_email_send_rate_limit|rate_limit|too many requests|for security purposes/i.test(raw)) {
 return {
 field: 'general',
+kind: 'rate_limit',
 message: '⏳ تم الوصول للحد المؤقت لطلبات إنشاء الحساب وإرسال رسائل التفعيل حالياً. يرجى الانتظار عدة دقائق ثم المحاولة مرة واحدة فقط (دون ضغط متكرر)، أو التواصل مع الدعم الفني.'
 };
 }
 if (/already registered|user_already_exists|email_exists|already been registered/i.test(raw)) {
 return {
 field: 'email',
+kind: 'duplicate_email',
 emailExists: true,
 message: 'هذا البريد الإلكتروني مسجل بالفعل — انتقل لتبويب «تسجيل الدخول» أو استخدم «نسيت كلمة المرور».'
 };
@@ -736,40 +746,60 @@ message: 'هذا البريد الإلكتروني مسجل بالفعل — ا�
 if (/email_address_invalid|invalid email|unable to validate email|email_address_not_authorized|is invalid/i.test(raw)) {
 return {
 field: 'email',
+kind: 'invalid_email',
 message: 'البريد الإلكتروني المدخل غير صالح أو غير مقبول. يرجى إدخال بريد إلكتروني شخصي صحيح (مثل Gmail).'
 };
 }
 if (/weak_password|password should be|at least 6|at least 8/i.test(raw)) {
 return {
 field: 'password',
+kind: 'weak_password',
 message: 'كلمة المرور ضعيفة. يرجى استخدام 8 أحرف على الأقل تحتوي على حروف إنجليزية وأرقام.'
 };
 }
 if (/signup_disabled|signups not allowed|email_provider_disabled/i.test(raw)) {
 return {
 field: 'general',
+kind: 'signup_disabled',
 message: 'إنشاء الحسابات الجديدة متوقف مؤقتاً على الخادم. يرجى التواصل مع الدعم الفني.'
 };
 }
 if (/error sending confirmation|confirmation mail|smtp|mail server|email_send/i.test(raw)) {
 return {
 field: 'general',
-message: 'تعذر إرسال رسالة تفعيل البريد الإلكتروني حالياً بسبب ضغط مؤقت على خدمة البريد. يرجى المحاولة بعد دقائق أو التواصل مع الدعم الفني.'
+kind: 'smtp_error',
+message: 'تعذر إرسال رسالة تفعيل البريد الإلكتروني من خادم البريد حالياً. يرجى المحاولة بعد دقائق أو إبلاغ الدعم الفني لمراجعة إعدادات البريد.'
+};
+}
+if (status === 504 || status === 408 || /upstream request timeout|gateway timeout|request_timeout|signup_timeout|timeout|deadline exceeded/i.test(raw)) {
+return {
+field: 'general',
+kind: 'upstream_timeout',
+message: '⏳ استغرق خادم التسجيل والبريد وقتاً أطول من المعتاد وانتهت مهلة الاستجابة. يرجى المحاولة مرة واحدة بعد دقيقة، وإذا استمرت المشكلة تواصل مع الدعم الفني لمراجعة إعدادات إرسال البريد.'
 };
 }
 if (/database error saving new user/i.test(raw)) {
 return {
 field: 'general',
-message: 'حدث تعارض مؤقت أثناء حفظ بيانات الحساب الجديد على الخادم. تأكد من عدم تسجيل البريد أو رقم الهاتف مسبقاً ثم أعد المحاولة.'
+kind: 'db_error',
+message: 'حدث تعارض أثناء حفظ بيانات الحساب الجديد في قاعدة البيانات. تأكد من عدم تسجيل البريد أو رقم الهاتف مسبقاً ثم أعد المحاولة.'
 };
 }
-if (/failed to fetch|network|timeout|load failed|err_internet|aborted/i.test(raw)) {
+if (/failed to fetch|load failed|err_internet|networkerror|network request failed|aborted/i.test(raw)) {
 return {
 field: 'general',
-message: 'تعذر الاتصال بالخادم حالياً. تحقق من اتصال الإنترنت ثم أعد محاولة إنشاء الحساب.'
+kind: 'network_error',
+message: 'تعذر الوصول إلى خادم المنصة بسبب انقطاع أو ضعف في الاتصال بالإنترنت. تحقق من الشبكة ثم أعد المحاولة.'
 };
 }
-return { field: 'general', message: GENERIC_SIGNUP_ERROR };
+if (status >= 500) {
+return {
+field: 'general',
+kind: 'auth_server_error',
+message: 'حدث عطل مؤقت في خادم إنشاء الحسابات حالياً. يرجى المحاولة بعد قليل أو التواصل مع الدعم الفني.'
+};
+}
+return { field: 'general', kind: 'unknown', message: GENERIC_SIGNUP_ERROR };
 }
 const GlobalRateGuard = (() => {
 const actionTimestamps = {};
@@ -6836,6 +6866,7 @@ window.location &&
 : undefined;
 let signUpData = null;
 let signUpErr = null;
+let lastSignUpElapsedMs = 0;
 for (let attempt = 0; attempt < 2; attempt += 1) {
 const attemptStartedAt = Date.now();
 try {
@@ -6854,24 +6885,24 @@ division_id: regForm.divisionId
 }
 }
 }),
-25000,
-'timeout'
+40000,
+'signup_timeout'
 )
 );
 signUpData = res?.data || null;
 signUpErr = res?.error || null;
 } catch (thrownErr) {
 signUpData = null;
-signUpErr = thrownErr || { message: 'network' };
+signUpErr = thrownErr || { message: 'networkerror' };
 }
+lastSignUpElapsedMs = Date.now() - attemptStartedAt;
 if (!signUpErr) break;
-const elapsedMs = Date.now() - attemptStartedAt;
 const status = Number(signUpErr.status || 0);
 const msgRaw = mraExtractAuthErrorText(signUpErr);
 const isImmediatePreflightNetErr =
 attempt === 0 &&
 status === 0 &&
-elapsedMs < 4000 &&
+lastSignUpElapsedMs < 4000 &&
 /failed to fetch|load failed|err_internet/i.test(msgRaw) &&
 !/timeout/i.test(msgRaw);
 if (!isImmediatePreflightNetErr) break;
@@ -6879,7 +6910,14 @@ await new Promise((r) => setTimeout(r, 800));
 }
 if (signUpErr) {
 const mapped = mraMapSignUpErrorToArabic(signUpErr);
-console.warn('[MRA] student signUp failed:', { status: Number(signUpErr.status || 0), code: signUpErr.code || '', field: mapped.field });
+console.warn('[MRA][SIGNUP_DIAG]', {
+kind: mapped.kind || 'unknown',
+status: Number(signUpErr.status || 0),
+code: signUpErr.code || '',
+elapsedMs: lastSignUpElapsedMs,
+online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+field: mapped.field
+});
 const nextErrs = {};
 nextErrs[mapped.field] = mapped.message;
 if (mapped.emailExists) nextErrs.emailExists = true;
